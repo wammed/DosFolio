@@ -17,7 +17,7 @@
     "codemirror": "^6.0.1"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^5",
+    "@sveltejs/vite-plugin-svelte": "^7",
     "electron": "^35",
     "svelte": "^5",
     "svelte-check": "^4",
