@@ -25,3 +25,4 @@ rustc-ice-*.txt
 
 # Local Files
 /docs/local/
+/AGENTS.md
