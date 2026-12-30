@@ -1,5 +1,9 @@
 //! Core logic and NDJSON-RPC message handling for DosFolio.
 
+pub mod markdown;
+
+use std::time::Instant;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -107,6 +111,31 @@ pub fn handle_line(line: &str) -> HandleOutcome {
             response: Some(RpcResponse::ok(id, json!("pong"))),
             should_exit: false,
         },
+        "render_markdown" => {
+            let Some(text) = req.params.get("markdown").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `markdown`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let t0 = Instant::now();
+            let html = markdown::render_markdown(text);
+            let convert_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            HandleOutcome {
+                response: Some(RpcResponse::ok(
+                    id,
+                    json!({
+                        "html": html,
+                        "convertMs": convert_ms,
+                    }),
+                )),
+                should_exit: false,
+            }
+        }
         "shutdown" => HandleOutcome {
             response: Some(RpcResponse::ok(id, Value::Null)),
             should_exit: true,

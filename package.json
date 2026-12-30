@@ -14,11 +14,14 @@
   },
   "dependencies": {
     "@codemirror/view": "^6.36.0",
-    "codemirror": "^6.0.1"
+    "codemirror": "^6.0.1",
+    "katex": "^0.19.6",
+    "mermaid": "^13.0.0"
   },
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/katex": "^0.16.8",
     "electron": "^45.8.2",
     "svelte": "^5",
     "svelte-check": "^4",

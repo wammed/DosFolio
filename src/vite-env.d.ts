@@ -15,9 +15,15 @@ interface SpikeFile {
   error?: string;
 }
 
+interface RenderMarkdownResult {
+  html: string;
+  convertMs: number;
+}
+
 interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
+  renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;
 }

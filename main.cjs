@@ -249,6 +249,12 @@ ipcMain.handle("sidecar:ping", async () => {
   const res = await rpcCall("ping");
   return res;
 });
+ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {
+  if (typeof markdown !== "string") {
+    throw new Error("markdown must be a string");
+  }
+  return rpcCall("render_markdown", { markdown });
+});
 
 app.whenReady().then(() => {
   createWindow();
