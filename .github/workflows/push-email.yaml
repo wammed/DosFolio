@@ -1,0 +1,38 @@
+name: Push email
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  mail:
+    if: github.repository == 'wammed/DosFolio' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send push notification
+        uses: dawidd6/action-send-mail@v25
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+
+          from: ${{ secrets.MAIL_USERNAME }}
+          to: ${{ secrets.MAIL_USERNAME }}
+
+          subject: "[${{ github.repository }}] push to ${{ github.ref_name }} by ${{ github.actor }}"
+
+          body: |
+            Repository: ${{ github.repository }}
+            Branch: ${{ github.ref_name }}
+            Actor: ${{ github.actor }}
+
+            Commit:
+            ${{ github.event.head_commit.message || 'No commit message available' }}
+
+            Diff:
+            ${{ github.event.compare }}
