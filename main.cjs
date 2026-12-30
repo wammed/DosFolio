@@ -1,0 +1,251 @@
+const { app, BrowserWindow, ipcMain } = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+
+const PROTOCOL_VERSION = 1;
+
+let mainWindow = null;
+let sidecarProc = null;
+let nextRpcId = 1;
+const pending = new Map();
+let isQuitting = false;
+
+let sidecarStatus = {
+  connected: false,
+  version: null,
+  protocolVersion: null,
+  detail: "起動中...",
+};
+
+function resolveSidecarBinary() {
+  const exe = process.platform === "win32" ? "dosfolio-core.exe" : "dosfolio-core";
+  const candidates = [
+    path.join(__dirname, "target", "debug", exe),
+    path.join(__dirname, "target", "release", exe),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return p;
+    }
+  }
+  return null;
+}
+
+function broadcastStatus(next) {
+  sidecarStatus = { ...sidecarStatus, ...next };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("sidecar:status", sidecarStatus);
+  }
+}
+
+function rejectAllPending(reason) {
+  for (const [id, entry] of pending.entries()) {
+    entry.reject(new Error(reason));
+    pending.delete(id);
+  }
+}
+
+function rpcCall(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    if (!sidecarProc || !sidecarProc.stdin || sidecarProc.stdin.destroyed) {
+      reject(new Error("Sidecar is not running"));
+      return;
+    }
+    const id = nextRpcId++;
+    pending.set(id, { resolve, reject });
+    const payload = JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method,
+      params,
+    });
+    sidecarProc.stdin.write(`${payload}\n`, (err) => {
+      if (err) {
+        pending.delete(id);
+        reject(err);
+      }
+    });
+  });
+}
+
+function startSidecar() {
+  const binPath = resolveSidecarBinary();
+  if (!binPath) {
+    broadcastStatus({
+      connected: false,
+      version: null,
+      protocolVersion: null,
+      detail: "dosfolio-core バイナリが見つかりません（cargo build が必要）",
+    });
+    return;
+  }
+
+  let proc;
+  try {
+    proc = spawn(binPath, [], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch (err) {
+    broadcastStatus({
+      connected: false,
+      version: null,
+      protocolVersion: null,
+      detail: `起動失敗: ${err.message}`,
+    });
+    return;
+  }
+
+  sidecarProc = proc;
+
+  const rl = readline.createInterface({ input: proc.stdout });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (msg.id === undefined || msg.id === null) return;
+    const entry = pending.get(msg.id);
+    if (!entry) return;
+    pending.delete(msg.id);
+    if (msg.error) {
+      entry.reject(new Error(msg.error.message || "RPC error"));
+    } else {
+      entry.resolve(msg.result);
+    }
+  });
+
+  proc.stderr.on("data", (chunk) => {
+    process.stderr.write(`[dosfolio-core] ${chunk}`);
+  });
+
+  proc.on("error", (err) => {
+    sidecarProc = null;
+    rejectAllPending(`Sidecar error: ${err.message}`);
+    broadcastStatus({
+      connected: false,
+      version: null,
+      protocolVersion: null,
+      detail: `エラー: ${err.message}`,
+    });
+  });
+
+  proc.on("exit", (code, signal) => {
+    const wasCurrent = sidecarProc === proc;
+    if (wasCurrent) {
+      sidecarProc = null;
+    }
+    rejectAllPending(`Sidecar exited (code=${code}, signal=${signal})`);
+    if (!isQuitting) {
+      const reason = signal ? `signal ${signal}` : `code ${code}`;
+      broadcastStatus({
+        connected: false,
+        version: null,
+        protocolVersion: null,
+        detail: `停止しました (${reason})`,
+      });
+    }
+  });
+
+  rpcCall("initialize", { protocolVersion: PROTOCOL_VERSION })
+    .then((result) => {
+      broadcastStatus({
+        connected: true,
+        version: result && result.version ? result.version : null,
+        protocolVersion:
+          result && typeof result.protocolVersion === "number"
+            ? result.protocolVersion
+            : null,
+        detail: null,
+      });
+    })
+    .catch((err) => {
+      broadcastStatus({
+        connected: false,
+        version: null,
+        protocolVersion: null,
+        detail: `初期化失敗: ${err.message}`,
+      });
+    });
+}
+
+async function stopSidecar() {
+  const proc = sidecarProc;
+  if (!proc) return;
+  try {
+    await Promise.race([
+      rpcCall("shutdown"),
+      new Promise((resolve) => setTimeout(resolve, 1000)),
+    ]);
+  } catch {
+    // 終了時のエラーは無視して強制終了にフォールバック
+  }
+  if (!proc.killed) {
+    proc.kill();
+  }
+  sidecarProc = null;
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    title: "DosFolio",
+    width: 960,
+    height: 640,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  const devUrl = process.env.ELECTRON_DEV_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, "dist", "index.html"));
+  }
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+ipcMain.handle("sidecar:get-status", () => sidecarStatus);
+ipcMain.handle("sidecar:ping", async () => {
+  const res = await rpcCall("ping");
+  return res;
+});
+
+app.whenReady().then(() => {
+  createWindow();
+  startSidecar();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on("before-quit", (event) => {
+  if (isQuitting) return;
+  if (sidecarProc) {
+    event.preventDefault();
+    isQuitting = true;
+    stopSidecar().finally(() => {
+      app.quit();
+    });
+  } else {
+    isQuitting = true;
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});

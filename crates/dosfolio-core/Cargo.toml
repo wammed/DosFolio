@@ -2,6 +2,16 @@
 name = "dosfolio-core"
 version = "0.1.0"
 edition = "2024"
-description = "Tauri-independent core logic for DosFolio"
+description = "Core logic and NDJSON-RPC sidecar for DosFolio"
+
+[lib]
+name = "dosfolio_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dosfolio-core"
+path = "src/main.rs"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

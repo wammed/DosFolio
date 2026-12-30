@@ -3,21 +3,22 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "main": "main.cjs",
   "scripts": {
-    "dev": "vite",
+    "dev:vite": "vite",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build",
-    "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "tauri": "tauri"
+    "build:core": "cargo build --release -p dosfolio-core",
+    "start": "electron .",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
     "@codemirror/view": "^6.36.0",
-    "@tauri-apps/api": "^2",
     "codemirror": "^6.0.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5",
-    "@tauri-apps/cli": "^2",
+    "electron": "^35",
     "svelte": "^5",
     "svelte-check": "^4",
     "typescript": "^5.7",
