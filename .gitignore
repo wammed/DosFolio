@@ -23,6 +23,11 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
+# Node
+node_modules/
+dist/
+.vite/
+
 # Local Files
 /docs/local/
 /AGENTS.md

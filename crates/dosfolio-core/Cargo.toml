@@ -1,0 +1,7 @@
+[package]
+name = "dosfolio-core"
+version = "0.1.0"
+edition = "2024"
+description = "Tauri-independent core logic for DosFolio"
+
+[dependencies]
