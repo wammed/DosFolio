@@ -8,4 +8,6 @@ contextBridge.exposeInMainWorld("dosfolio", {
     ipcRenderer.on("sidecar:status", listener);
     return () => ipcRenderer.removeListener("sidecar:status", listener);
   },
+  // [Step 0.2 spike] Dev-only initial file reader. Remove after Step 0.2.
+  getSpikeFile: () => ipcRenderer.invoke("spike:get-initial-file"),
 });

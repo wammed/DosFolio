@@ -214,6 +214,36 @@ function createWindow() {
   });
 }
 
+// [Step 0.2 spike] Dev-only CLI file loader (--open <path> or DOSFOLIO_SPIKE_FILE).
+// Remove this block after Step 0.2 verification.
+function resolveSpikeFile() {
+  const args = process.argv.slice(2);
+  let target = process.env.DOSFOLIO_SPIKE_FILE || null;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--open" && args[i + 1]) {
+      target = args[i + 1];
+      break;
+    }
+    if (args[i].startsWith("--open=")) {
+      target = args[i].slice("--open=".length);
+      break;
+    }
+  }
+  if (!target) return null;
+  const resolved = path.resolve(target);
+  try {
+    const content = fs.readFileSync(resolved, "utf8");
+    return { path: resolved, content, bytes: Buffer.byteLength(content, "utf8") };
+  } catch (err) {
+    process.stderr.write(`[spike] Failed to read ${resolved}: ${err.message}\n`);
+    return { path: resolved, content: "", bytes: 0, error: err.message };
+  }
+}
+
+const spikeInitialFile = resolveSpikeFile();
+ipcMain.handle("spike:get-initial-file", () => spikeInitialFile);
+// [/Step 0.2 spike]
+
 ipcMain.handle("sidecar:get-status", () => sidecarStatus);
 ipcMain.handle("sidecar:ping", async () => {
   const res = await rpcCall("ping");

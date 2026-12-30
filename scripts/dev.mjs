@@ -85,9 +85,10 @@ async function main() {
     console.log("[dev] Launching Electron...");
     const env = { ...process.env, ELECTRON_DEV_URL: devUrl };
     delete env.ELECTRON_RUN_AS_NODE;
+    const extraArgs = process.argv.slice(2);
 
     await new Promise((resolve, reject) => {
-      const electronProc = spawn(electronBin, ["."], {
+      const electronProc = spawn(electronBin, [".", ...extraArgs], {
         cwd: rootDir,
         stdio: "inherit",
         env,
