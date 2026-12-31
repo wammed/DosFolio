@@ -88,16 +88,20 @@ export function getOrCreateFileDocument(file: ReadFileResult): DocumentRecord {
   return doc;
 }
 
-export function createUntitledDocument(title: string, content: string): DocumentRecord {
+export function createUntitledDocument(
+  title: string,
+  content: string,
+  defaults?: { eol?: string; encoding?: string; bom?: boolean },
+): DocumentRecord {
   const id = `untitled-${untitledSeq++}`;
   const doc: DocumentRecord = {
     id,
     title,
     path: null,
     resolvedPath: null,
-    encoding: "UTF-8",
-    bom: false,
-    eol: "LF",
+    encoding: defaults?.encoding ?? "UTF-8",
+    bom: defaults?.bom ?? false,
+    eol: defaults?.eol ?? "LF",
     mixedEol: false,
     trailingNewline: content.endsWith("\n"),
     isSymlink: false,

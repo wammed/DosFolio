@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flushSync, onMount, tick } from "svelte";
-  import { Compartment, EditorState, Prec } from "@codemirror/state";
+  import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
+  import { indentUnit } from "@codemirror/language";
   import { keymap } from "@codemirror/view";
   import { basicSetup, EditorView } from "codemirror";
   import { createEditorRelocator } from "../spike/relocate";
@@ -84,10 +85,33 @@
   const viewMap = new Map<string, EditorView>();
   const relocatorMap = new Map<string, ReturnType<typeof createEditorRelocator>>();
   const lockCompartmentMap = new Map<string, Compartment>();
+  const settingsCompartmentMap = new Map<string, Compartment>();
+  const visibilityCompartmentMap = new Map<string, Compartment>();
+  const lastAppliedSettingsKeyMap = new Map<string, string>();
   const lockNotifiedTabs = new Set<string>();
   const lastCompositionEndMap = new Map<string, number>();
   const imeBlockedClickSet = new Set<string>();
   const COMPOSITION_GUARD_WINDOW_MS = 250;
+
+  // [Step 1.5] Settings state (preserves last valid settings on parse/validation errors)
+  const DEFAULT_SETTINGS: SettingsValues = {
+    tabSize: 4,
+    insertSpaces: true,
+    wordWrap: true,
+    fontFamily:
+      'ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Gothic ProN", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace',
+    fontSize: 14,
+    themeName: "classic-dark",
+    defaultEol: "LF",
+    defaultEncoding: "UTF-8",
+  };
+  let effectiveSettings = $state<SettingsValues>({ ...DEFAULT_SETTINGS });
+  let configPaths = $state<ConfigFilePaths | null>(null);
+  let keybindingOverrides = $state<Record<string, string>>({});
+  let settingsErrors = $state<SettingsDiagnostic[]>([]);
+  let settingsWarnings = $state<SettingsDiagnostic[]>([]);
+  let settingsFingerprint = "";
+  let settingsLoadedOnce = false;
 
   // [Step 1.3 part 2] Context menu for tab lock / open locked in opposite pane
   let contextMenu = $state<{ tabId: string; x: number; y: number } | null>(null);
@@ -206,6 +230,147 @@
     moveInfo = "現在の内容を保持しました（後の保存時に外部変更の上書きを確認します）";
   }
 
+  function formatDiagnostic(d: SettingsDiagnostic): string {
+    const loc = d.line ? `:${d.line}${d.column ? `:${d.column}` : ""}` : "";
+    return `${d.file}${loc}: ${d.message}`;
+  }
+
+  function settingsKey(s: SettingsValues): string {
+    return `${s.tabSize}|${s.insertSpaces}|${s.wordWrap}|${s.fontSize}|${s.fontFamily}`;
+  }
+
+  // Static theme reading CSS custom properties so reloads never allocate new StyleModules.
+  const editorDynamicTheme = EditorView.theme({
+    "&": {
+      height: "100%",
+      fontSize: "var(--df-editor-font-size, 14px)",
+    },
+    ".cm-scroller": {
+      fontFamily:
+        'var(--df-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Gothic ProN", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace)',
+      lineHeight: "1.6",
+    },
+    ".cm-content": {
+      padding: "10px 14px",
+    },
+  });
+
+  function buildEditorSettingsExtension(s: SettingsValues): Extension {
+    const unit = s.insertSpaces ? " ".repeat(Math.max(1, s.tabSize)) : "\t";
+    return [
+      EditorState.tabSize.of(s.tabSize),
+      indentUnit.of(unit),
+      s.wordWrap ? EditorView.lineWrapping : [],
+    ];
+  }
+
+  function applySettingsToView(tabId: string, s: SettingsValues) {
+    const cm = viewMap.get(tabId);
+    const comp = settingsCompartmentMap.get(tabId);
+    if (!cm || !comp) return;
+    cm.dom.style.setProperty("--df-editor-font-size", `${s.fontSize}px`);
+    cm.dom.style.setProperty("--df-editor-font-family", s.fontFamily);
+    const key = settingsKey(s);
+    if (lastAppliedSettingsKeyMap.get(tabId) === key) return;
+    lastAppliedSettingsKeyMap.set(tabId, key);
+    cm.dispatch({
+      effects: comp.reconfigure(buildEditorSettingsExtension(s)),
+    });
+  }
+
+  function isSettingsFilePath(filePath: string): boolean {
+    const name = baseName(filePath);
+    if (name === ".dosfolio.toml" || name === ".editorconfig") return true;
+    if (!configPaths) return false;
+    return (
+      filePath === configPaths.config ||
+      filePath === configPaths.keybindings ||
+      filePath === configPaths.snippets ||
+      filePath === configPaths.themes
+    );
+  }
+
+  async function applyPerFileSettings(tabId: string, filePath: string | null) {
+    const bridge = window.dosfolio;
+    if (!bridge || !connected) return;
+    if (!filePath) {
+      applySettingsToView(tabId, effectiveSettings);
+      return;
+    }
+    try {
+      const res = await bridge.loadSettings({ workspaceRoot, activeFilePath: filePath });
+      if (res.ok) {
+        applySettingsToView(tabId, res.effective);
+      }
+    } catch {
+      // Keep current view settings on transient errors
+    }
+  }
+
+  async function reloadSettings(reason: "init" | "save" | "poll" | "workspace" = "init") {
+    const bridge = window.dosfolio;
+    if (!bridge || !connected) return;
+    const currentTab = getActiveTab(activePane);
+    const activeFilePath = currentTab && !currentTab.isBinary ? currentTab.path : null;
+    try {
+      const res = await bridge.loadSettings({ workspaceRoot, activeFilePath });
+      configPaths = res.paths;
+      settingsFingerprint = res.watchFingerprint;
+      settingsErrors = res.errors;
+      settingsWarnings = res.warnings;
+      keybindingOverrides = res.keybindings ?? {};
+
+      if (res.ok) {
+        effectiveSettings = res.effective;
+        for (const t of tabs) {
+          if (t.isBinary) continue;
+          if (t.path) {
+            void applyPerFileSettings(t.id, t.path);
+          } else {
+            applySettingsToView(t.id, res.effective);
+          }
+        }
+        if (reason === "save" || reason === "poll") {
+          if (res.warnings.length > 0) {
+            const first = res.warnings[0];
+            showTransientWarning(activePane, `設定警告: ${formatDiagnostic(first)}`);
+          } else {
+            moveInfo = "設定をリロードしました";
+          }
+        } else if (reason === "workspace" && res.warnings.length > 0) {
+          const disabled = res.warnings.find((w) => w.kind === "disabled") ?? res.warnings[0];
+          showTransientWarning(activePane, `設定警告: ${formatDiagnostic(disabled)}`);
+        } else if (reason === "init" && res.warnings.length > 0) {
+          showTransientWarning(activePane, `設定警告: ${formatDiagnostic(res.warnings[0])}`);
+        }
+      } else {
+        // Keep previous valid effectiveSettings on error (spec §1 / §3)
+        const firstErr = res.errors[0];
+        const msg = firstErr ? `設定エラー（旧設定を維持）: ${formatDiagnostic(firstErr)}` : "設定エラー（旧設定を維持）";
+        showTransientWarning(activePane, msg);
+      }
+      settingsLoadedOnce = true;
+    } catch (err) {
+      errorMessage = `設定の読み込みに失敗しました: ${(err as Error).message}`;
+    }
+  }
+
+  async function openConfigFile() {
+    const bridge = window.dosfolio;
+    if (!bridge || !connected) return;
+    try {
+      let target = configPaths?.config ?? null;
+      if (!target) {
+        const ensured = await bridge.ensureDefaultConfig();
+        configPaths = ensured.paths;
+        target = ensured.paths.config;
+      }
+      await openFileByPath(target, activePane);
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+  }
+
   function createViewForTab(
     tabId: string,
     docId: string,
@@ -215,6 +380,8 @@
   ) {
     const relocator = createEditorRelocator(() => viewMap.get(tabId) ?? null);
     const lockComp = new Compartment();
+    const settingsComp = new Compartment();
+    const visComp = new Compartment();
     const sharedHistoryKeymap = Prec.highest(
       keymap.of([
         {
@@ -276,8 +443,10 @@
       extensions: [
         sharedHistoryKeymap,
         lockComp.of(EditorState.readOnly.of(initialLocked)),
+        visComp.of([]),
         basicSetup,
-        EditorView.lineWrapping,
+        editorDynamicTheme,
+        settingsComp.of(buildEditorSettingsExtension(effectiveSettings)),
         EditorView.domEventHandlers({
           keydown(event) {
             const current = tabs.find((t) => t.id === tabId);
@@ -330,27 +499,19 @@
             updateCursorFromView(update.view);
           }
         }),
-        EditorView.theme({
-          "&": {
-            height: "100%",
-            fontSize: "14px",
-          },
-          ".cm-scroller": {
-            fontFamily:
-              'ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Gothic ProN", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace',
-            lineHeight: "1.6",
-          },
-          ".cm-content": {
-            padding: "10px 14px",
-          },
-        }),
       ],
       parent: host,
     });
 
+    cm.dom.style.setProperty("--df-editor-font-size", `${effectiveSettings.fontSize}px`);
+    cm.dom.style.setProperty("--df-editor-font-family", effectiveSettings.fontFamily);
+    lastAppliedSettingsKeyMap.set(tabId, settingsKey(effectiveSettings));
+
     viewMap.set(tabId, cm);
     relocatorMap.set(tabId, relocator);
     lockCompartmentMap.set(tabId, lockComp);
+    settingsCompartmentMap.set(tabId, settingsComp);
+    visibilityCompartmentMap.set(tabId, visComp);
     attachView(docId, cm);
     return cm;
   }
@@ -360,10 +521,23 @@
     for (const tab of tabs) {
       if (tab.pane !== pane) continue;
       const cm = viewMap.get(tab.id);
+      const visComp = visibilityCompartmentMap.get(tab.id);
       if (!cm) continue;
-      // CodeMirror's base theme sets `display: flex !important` on `.cm-editor`,
-      // so plain `style.display = "none"` is overridden. Use a class with `!important`.
-      cm.dom.classList.toggle("cm-tab-hidden", tab.id !== activeId);
+      const shouldHide = tab.id !== activeId;
+      // Manage `cm-tab-hidden` via CodeMirror's `editorAttributes` facet so that
+      // future `Compartment.reconfigure` calls never overwrite it in `updateAttrs()`.
+      if (visComp) {
+        const isCurrentlyHidden = cm.dom.classList.contains("cm-tab-hidden");
+        if (isCurrentlyHidden !== shouldHide) {
+          cm.dispatch({
+            effects: visComp.reconfigure(
+              shouldHide ? EditorView.editorAttributes.of({ class: "cm-tab-hidden" }) : [],
+            ),
+          });
+        }
+      } else {
+        cm.dom.classList.toggle("cm-tab-hidden", shouldHide);
+      }
     }
   }
 
@@ -400,6 +574,9 @@
 
     const host = hostForPane(pane);
     const cm = createViewForTab(tab.id, doc.id, doc.content, host, locked);
+    if (doc.path) {
+      void applyPerFileSettings(tab.id, doc.path);
+    }
     syncAllPaneVisibility();
     if (shouldFocus) {
       cm.focus();
@@ -409,7 +586,12 @@
   }
 
   async function openNewTab(pane: PaneId, title: string, _path: string | null, content: string) {
-    const doc = createUntitledDocument(title, content);
+    const enc = effectiveSettings.defaultEncoding;
+    const doc = createUntitledDocument(title, content, {
+      eol: effectiveSettings.defaultEol,
+      encoding: enc === "UTF-8-BOM" ? "UTF-8" : enc,
+      bom: enc === "UTF-8-BOM",
+    });
     await openDocumentTab(pane, doc);
   }
 
@@ -522,6 +704,9 @@
         syncDocumentTabs(doc.id);
         void bridge.removeRecovery(doc.id);
         moveInfo = `保存しました (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()}B)`;
+        if (isSettingsFilePath(doc.path)) {
+          void reloadSettings("save");
+        }
       }
     } catch (err) {
       errorMessage = (err as Error).message;
@@ -586,6 +771,7 @@
       indexedCount = 0;
       lastScanMs = null;
       await refreshWorkspace(selected);
+      void reloadSettings("workspace");
     } catch (err) {
       errorMessage = (err as Error).message;
     }
@@ -602,11 +788,13 @@
       void handleOpenFolder();
     } else if (command === "workspace.refresh" && workspaceRoot) {
       void refreshWorkspace(workspaceRoot);
+    } else if (command === "settings.openConfig") {
+      void openConfigFile();
     }
   }
 
   function handleGlobalKeydown(event: KeyboardEvent) {
-    const cmd = matchCommandFromKeyEvent(event);
+    const cmd = matchCommandFromKeyEvent(event, keybindingOverrides);
     if (!cmd) return;
     event.preventDefault();
     executeCommand(cmd);
@@ -635,6 +823,9 @@
     }
     relocatorMap.delete(tabId);
     lockCompartmentMap.delete(tabId);
+    settingsCompartmentMap.delete(tabId);
+    visibilityCompartmentMap.delete(tabId);
+    lastAppliedSettingsKeyMap.delete(tabId);
     lockNotifiedTabs.delete(tabId);
     lastCompositionEndMap.delete(tabId);
     imeBlockedClickSet.delete(tabId);
@@ -737,7 +928,6 @@
           activePane = toPane;
         });
         syncAllPaneVisibility();
-        cm.dom.classList.remove("cm-tab-hidden");
       },
     );
 
@@ -775,24 +965,38 @@
     const bridge = window.dosfolio;
     if (!bridge || watchBusy) return;
     const files = listWatchedDocuments();
-    if (files.length === 0) return;
     watchBusy = true;
     try {
-      const res = await bridge.checkFileChanges(files, workspaceRoot);
-      for (const ev of res.events) {
-        if (ev.status === "modified") {
-          const doc = getDocument(ev.docId);
-          if (doc && !(doc.externalState === "modified" && doc.keepExternalOverride)) {
-            setDocumentExternalState(ev.docId, "modified", false);
+      if (files.length > 0) {
+        const res = await bridge.checkFileChanges(files, workspaceRoot);
+        for (const ev of res.events) {
+          if (ev.status === "modified") {
+            const doc = getDocument(ev.docId);
+            if (doc && !(doc.externalState === "modified" && doc.keepExternalOverride)) {
+              setDocumentExternalState(ev.docId, "modified", false);
+              syncDocumentTabs(ev.docId);
+            }
+          } else if (ev.status === "deleted") {
+            setDocumentExternalState(ev.docId, "deleted", false);
             syncDocumentTabs(ev.docId);
+          } else if (ev.status === "renamed" && ev.newPath) {
+            renameTrackedDocument(ev.docId, ev.newPath, ev.mtimeMs, ev.bytes, ev.inode);
+            syncDocumentTabs(ev.docId);
+            moveInfo = `ファイル移動を追従しました: ${baseName(ev.newPath)}`;
           }
-        } else if (ev.status === "deleted") {
-          setDocumentExternalState(ev.docId, "deleted", false);
-          syncDocumentTabs(ev.docId);
-        } else if (ev.status === "renamed" && ev.newPath) {
-          renameTrackedDocument(ev.docId, ev.newPath, ev.mtimeMs, ev.bytes, ev.inode);
-          syncDocumentTabs(ev.docId);
-          moveInfo = `ファイル移動を追従しました: ${baseName(ev.newPath)}`;
+        }
+      }
+
+      if (connected && settingsLoadedOnce) {
+        const activeT = getActiveTab(activePane);
+        const activePath = activeT && !activeT.isBinary ? activeT.path : null;
+        const cfgCheck = await bridge.checkSettingsChanges({
+          workspaceRoot,
+          activeFilePath: activePath,
+          previousFingerprint: settingsFingerprint,
+        });
+        if (cfgCheck.changed) {
+          await reloadSettings("poll");
         }
       }
     } catch {
@@ -1043,7 +1247,7 @@
 
   $effect(() => {
     if (connected && !sessionInitStarted) {
-      void restoreSessionOrWelcome();
+      void reloadSettings("init").then(() => restoreSessionOrWelcome());
     }
   });
 
@@ -1139,6 +1343,9 @@
       viewMap.clear();
       relocatorMap.clear();
       lockCompartmentMap.clear();
+      settingsCompartmentMap.clear();
+      visibilityCompartmentMap.clear();
+      lastAppliedSettingsKeyMap.clear();
     };
   });
 </script>
@@ -1158,6 +1365,13 @@
       <div class="sidebar-header">
         <span>EXPLORER</span>
         <div class="sidebar-header-actions">
+          <button
+            class="mini-btn"
+            onclick={() => executeCommand("settings.openConfig")}
+            title="設定を開く (Ctrl+, / Cmd+,)"
+          >
+            設定
+          </button>
           <button
             class="mini-btn"
             onclick={() => executeCommand("search.quickOpen")}
@@ -1473,6 +1687,23 @@
         <button class="mini-btn" onclick={() => void saveActiveTab()} title="保存 (Ctrl+S / Cmd+S)">
           保存
         </button>
+      {/if}
+      {#if settingsErrors.length > 0}
+        <span class="sep">|</span>
+        <span
+          class="error-text"
+          title={settingsErrors.map(formatDiagnostic).join("\n")}
+        >
+          設定エラー: {formatDiagnostic(settingsErrors[0])}
+        </span>
+      {:else if settingsWarnings.length > 0}
+        <span class="sep">|</span>
+        <span
+          class="badge badge-modified"
+          title={settingsWarnings.map(formatDiagnostic).join("\n")}
+        >
+          設定警告 {settingsWarnings.length}件
+        </span>
       {/if}
       {#if moveInfo}
         <span class="sep">|</span>

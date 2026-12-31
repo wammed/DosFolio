@@ -136,6 +136,70 @@ interface SessionData {
   tabs: SessionTabData[];
 }
 
+interface SettingFieldSchema {
+  key: string;
+  valueType: "integer" | "boolean" | "string" | "enum";
+  min: number | null;
+  max: number | null;
+  enumValues: string[] | null;
+  defaultValue: unknown;
+  description: string;
+  workspaceOverridable: boolean;
+}
+
+interface SettingsValues {
+  tabSize: number;
+  insertSpaces: boolean;
+  wordWrap: boolean;
+  fontFamily: string;
+  fontSize: number;
+  themeName: string;
+  defaultEol: "LF" | "CRLF" | "CR";
+  defaultEncoding: string;
+}
+
+interface SettingsDiagnostic {
+  file: string;
+  line: number | null;
+  column: number | null;
+  kind: string;
+  message: string;
+}
+
+interface ConfigFilePaths {
+  config: string;
+  keybindings: string;
+  themes: string;
+  snippets: string;
+}
+
+interface EditorConfigProps {
+  indentStyle: string | null;
+  indentSize: number | null;
+  tabWidth: number | null;
+  endOfLine: string | null;
+  charset: string | null;
+  trimTrailingWhitespace: boolean | null;
+  insertFinalNewline: boolean | null;
+  matchedFiles: string[];
+}
+
+interface LoadSettingsResult {
+  ok: boolean;
+  configDir: string;
+  paths: ConfigFilePaths;
+  schema: SettingFieldSchema[];
+  global: SettingsValues;
+  effective: SettingsValues;
+  sources: Record<string, string>;
+  keybindings: Record<string, string>;
+  snippetsCount: number;
+  editorconfig: EditorConfigProps;
+  errors: SettingsDiagnostic[];
+  warnings: SettingsDiagnostic[];
+  watchFingerprint: string;
+}
+
 interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
@@ -162,6 +226,16 @@ interface DosFolioBridge {
   listRecovery: () => Promise<{ entries: RecoveryEntry[] }>;
   loadSession: () => Promise<{ session: SessionData | null }>;
   saveSession: (sessionData: SessionData) => Promise<{ path?: string; skipped?: boolean }>;
+  ensureDefaultConfig: () => Promise<{ configDir: string; paths: ConfigFilePaths }>;
+  loadSettings: (params?: {
+    workspaceRoot?: string | null;
+    activeFilePath?: string | null;
+  }) => Promise<LoadSettingsResult>;
+  checkSettingsChanges: (params?: {
+    workspaceRoot?: string | null;
+    activeFilePath?: string | null;
+    previousFingerprint?: string;
+  }) => Promise<{ changed: boolean; fingerprint: string }>;
   onPrepareQuit?: (callback: () => void) => () => void;
   notifyQuitReady?: () => void;
   openExternalPath: (filePath: string) => Promise<string>;

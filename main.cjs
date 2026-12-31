@@ -501,6 +501,18 @@ ipcMain.handle("sidecar:load-session", async () => {
   return rpcCall("load_session");
 });
 
+ipcMain.handle("sidecar:ensure-default-config", async () => {
+  return rpcCall("ensure_default_config");
+});
+
+ipcMain.handle("sidecar:load-settings", async (_event, params = {}) => {
+  return rpcCall("load_settings", params && typeof params === "object" ? params : {});
+});
+
+ipcMain.handle("sidecar:check-settings-changes", async (_event, params = {}) => {
+  return rpcCall("check_settings_changes", params && typeof params === "object" ? params : {});
+});
+
 ipcMain.handle("sidecar:save-session", async (_event, sessionData) => {
   if (!sessionData || typeof sessionData !== "object") {
     throw new Error("sessionData must be an object");

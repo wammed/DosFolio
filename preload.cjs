@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld("dosfolio", {
   listRecovery: () => ipcRenderer.invoke("sidecar:list-recovery"),
   loadSession: () => ipcRenderer.invoke("sidecar:load-session"),
   saveSession: (sessionData) => ipcRenderer.invoke("sidecar:save-session", sessionData),
+  ensureDefaultConfig: () => ipcRenderer.invoke("sidecar:ensure-default-config"),
+  loadSettings: (params = {}) => ipcRenderer.invoke("sidecar:load-settings", params),
+  checkSettingsChanges: (params = {}) => ipcRenderer.invoke("sidecar:check-settings-changes", params),
   onPrepareQuit: (callback) => {
     const listener = () => callback();
     ipcRenderer.on("app:prepare-quit", listener);

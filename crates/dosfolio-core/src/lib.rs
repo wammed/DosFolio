@@ -1,9 +1,11 @@
 //! Core logic and NDJSON-RPC message handling for DosFolio.
 
+pub mod editorconfig;
 pub mod fs_io;
 pub mod markdown;
 pub mod search;
 pub mod session;
+pub mod settings;
 
 use std::path::Path;
 use std::time::Instant;
@@ -507,6 +509,73 @@ where
                     response: Some(RpcResponse::err(id, -32000, msg)),
                     should_exit: false,
                 },
+            }
+        }
+        "ensure_default_config" => match settings::ensure_default_config() {
+            Ok(paths) => HandleOutcome {
+                response: Some(RpcResponse::ok(
+                    id,
+                    json!({
+                        "configDir": settings::config_dir().to_string_lossy(),
+                        "paths": paths,
+                    }),
+                )),
+                should_exit: false,
+            },
+            Err(msg) => HandleOutcome {
+                response: Some(RpcResponse::err(id, -32000, msg)),
+                should_exit: false,
+            },
+        },
+        "load_settings" => {
+            let ws_root = req
+                .params
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let active_file = req
+                .params
+                .get("activeFilePath")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let result = settings::load_settings(ws_root, active_file);
+            HandleOutcome {
+                response: Some(RpcResponse::ok(id, json!(result))),
+                should_exit: false,
+            }
+        }
+        "check_settings_changes" => {
+            let ws_root = req
+                .params
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let active_file = req
+                .params
+                .get("activeFilePath")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let prev = req
+                .params
+                .get("previousFingerprint")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let dir = settings::config_dir();
+            let fingerprint = settings::compute_watch_fingerprint(&dir, ws_root, active_file);
+            let changed = !prev.is_empty() && fingerprint != prev;
+            HandleOutcome {
+                response: Some(RpcResponse::ok(
+                    id,
+                    json!({
+                        "changed": changed,
+                        "fingerprint": fingerprint,
+                    }),
+                )),
+                should_exit: false,
             }
         }
         other => HandleOutcome {
