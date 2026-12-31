@@ -71,8 +71,8 @@
     return tabs.find((t) => t.id === id && t.pane === pane) ?? null;
   }
 
-  function createViewForTab(tab: EditorTab, initialText: string, host: HTMLElement) {
-    const relocator = createEditorRelocator(() => viewMap.get(tab.id) ?? null);
+  function createViewForTab(tabId: string, initialText: string, host: HTMLElement) {
+    const relocator = createEditorRelocator(() => viewMap.get(tabId) ?? null);
     const cm = new EditorView({
       doc: initialText,
       extensions: [
@@ -80,23 +80,26 @@
         EditorView.lineWrapping,
         EditorView.domEventHandlers({
           focus() {
-            activePane = tab.pane;
+            const current = tabs.find((t) => t.id === tabId);
+            if (current) {
+              activePane = current.pane;
+            }
             updateCursorFromView(cm);
             return false;
           },
           compositionstart() {
-            imeBlockedClickSet.delete(tab.id);
+            imeBlockedClickSet.delete(tabId);
             relocator.onCompositionStart();
             return false;
           },
           compositionend() {
-            lastCompositionEndMap.set(tab.id, performance.now());
+            lastCompositionEndMap.set(tabId, performance.now());
             relocator.onCompositionEnd();
             return false;
           },
         }),
         EditorView.updateListener.of((update) => {
-          if ((update.selectionSet || update.docChanged) && activeTabId[activePane] === tab.id) {
+          if ((update.selectionSet || update.docChanged) && activeTabId[activePane] === tabId) {
             updateCursorFromView(update.view);
           }
         }),
@@ -118,8 +121,8 @@
       parent: host,
     });
 
-    viewMap.set(tab.id, cm);
-    relocatorMap.set(tab.id, relocator);
+    viewMap.set(tabId, cm);
+    relocatorMap.set(tabId, relocator);
     return cm;
   }
 
@@ -133,6 +136,11 @@
       // so plain `style.display = "none"` is overridden. Use a class with `!important`.
       cm.dom.classList.toggle("cm-tab-hidden", tab.id !== activeId);
     }
+  }
+
+  function syncAllPaneVisibility() {
+    syncPaneVisibility("left");
+    syncPaneVisibility("right");
   }
 
   async function openNewTab(pane: PaneId, title: string, path: string | null, content: string) {
@@ -150,8 +158,8 @@
     await tick();
 
     const host = hostForPane(pane);
-    const cm = createViewForTab(tab, content, host);
-    syncPaneVisibility(pane);
+    const cm = createViewForTab(tab.id, content, host);
+    syncAllPaneVisibility();
     cm.focus();
     updateCursorFromView(cm);
   }
@@ -254,10 +262,12 @@
     const deferred = relocator.relocate(
       targetHost,
       (res) => {
+        syncAllPaneVisibility();
         // macOS may drop a synchronous focus() called in the same frame as DOM relocation.
         // Explicitly re-focus after visibility sync and rAF when the moved tab is active.
         if (activeTabId[toPane] === tabId) {
           cm.focus();
+          activePane = toPane;
         }
         const finalFocus = cm.hasFocus;
         moveInfo = `移設 ${fromPane}→${toPane} scroll:${Math.round(res.before.scrollTop)}→${Math.round(res.afterScrollTop)} sel:${res.before.selFrom}-${res.before.selTo}→${res.afterSelFrom}-${res.afterSelTo} focus:${res.before.hadFocus}→${finalFocus}`;
@@ -282,8 +292,7 @@
           };
           activePane = toPane;
         });
-        syncPaneVisibility(fromPane);
-        syncPaneVisibility(toPane);
+        syncAllPaneVisibility();
         cm.dom.classList.remove("cm-tab-hidden");
       },
     );
@@ -370,6 +379,7 @@
                 </button>
                 <button
                   class="tab-icon"
+                  onpointerdown={(e) => e.stopPropagation()}
                   onmousedown={(e) => handleMoveMouseDown(e, tab.id)}
                   onclick={() => moveTabToOtherPane(tab.id)}
                   title="右ペインへ移動"
@@ -432,6 +442,7 @@
                 </button>
                 <button
                   class="tab-icon"
+                  onpointerdown={(e) => e.stopPropagation()}
                   onmousedown={(e) => handleMoveMouseDown(e, tab.id)}
                   onclick={() => moveTabToOtherPane(tab.id)}
                   title="左ペインへ移動"
