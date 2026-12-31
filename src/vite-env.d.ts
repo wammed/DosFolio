@@ -161,7 +161,9 @@ interface DosFolioBridge {
   removeRecovery: (docId: string) => Promise<{ removed: boolean }>;
   listRecovery: () => Promise<{ entries: RecoveryEntry[] }>;
   loadSession: () => Promise<{ session: SessionData | null }>;
-  saveSession: (sessionData: SessionData) => Promise<{ path: string }>;
+  saveSession: (sessionData: SessionData) => Promise<{ path?: string; skipped?: boolean }>;
+  onPrepareQuit?: (callback: () => void) => () => void;
+  notifyQuitReady?: () => void;
   openExternalPath: (filePath: string) => Promise<string>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;

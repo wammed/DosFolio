@@ -17,6 +17,12 @@ contextBridge.exposeInMainWorld("dosfolio", {
   listRecovery: () => ipcRenderer.invoke("sidecar:list-recovery"),
   loadSession: () => ipcRenderer.invoke("sidecar:load-session"),
   saveSession: (sessionData) => ipcRenderer.invoke("sidecar:save-session", sessionData),
+  onPrepareQuit: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on("app:prepare-quit", listener);
+    return () => ipcRenderer.removeListener("app:prepare-quit", listener);
+  },
+  notifyQuitReady: () => ipcRenderer.send("app:quit-ready"),
   openExternalPath: (filePath) => ipcRenderer.invoke("shell:open-external-path", filePath),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {

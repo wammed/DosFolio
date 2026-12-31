@@ -804,7 +804,7 @@
 
   async function flushRecoveryBuffers() {
     const bridge = window.dosfolio;
-    if (!bridge) return;
+    if (!bridge || !connected) return;
     for (const doc of listDirtyDocuments()) {
       try {
         await bridge.writeRecovery({
@@ -860,7 +860,7 @@
 
   async function persistSessionNow() {
     const bridge = window.dosfolio;
-    if (!bridge || !sessionReady) return;
+    if (!bridge || !sessionReady || !connected) return;
     try {
       await bridge.saveSession(buildSessionSnapshot());
     } catch {
@@ -869,7 +869,7 @@
   }
 
   function scheduleSaveSession() {
-    if (!sessionReady) return;
+    if (!sessionReady || !connected) return;
     if (sessionSaveTimer !== null) {
       window.clearTimeout(sessionSaveTimer);
     }
@@ -1059,21 +1059,61 @@
     scheduleSaveSession();
   });
 
+  // Stop background save/watch timers immediately if the sidecar disconnects.
+  $effect(() => {
+    if (!connected && sessionReady) {
+      if (sessionSaveTimer !== null) {
+        window.clearTimeout(sessionSaveTimer);
+        sessionSaveTimer = null;
+      }
+      if (recoveryTimer !== null) {
+        window.clearInterval(recoveryTimer);
+        recoveryTimer = null;
+      }
+      if (watchTimer !== null) {
+        window.clearInterval(watchTimer);
+        watchTimer = null;
+      }
+    }
+  });
+
   onMount(() => {
     const onBeforeUnload = () => {
+      if (!connected) return;
       void flushRecoveryBuffers();
       void persistSessionNow();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
 
+    const unsubscribeQuit = window.dosfolio?.onPrepareQuit?.(() => {
+      if (!connected) {
+        window.dosfolio?.notifyQuitReady?.();
+        return;
+      }
+      void (async () => {
+        try {
+          if (sessionSaveTimer !== null) {
+            window.clearTimeout(sessionSaveTimer);
+            sessionSaveTimer = null;
+          }
+          await flushRecoveryBuffers();
+          await persistSessionNow();
+        } finally {
+          window.dosfolio?.notifyQuitReady?.();
+        }
+      })();
+    });
+
     watchTimer = window.setInterval(() => void pollExternalChanges(), 1500);
     recoveryTimer = window.setInterval(() => {
+      if (!connected) return;
       void flushRecoveryBuffers();
       void persistSessionNow();
     }, 5000);
 
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
+      unsubscribeQuit?.();
       if (transientBannerTimer !== null) window.clearTimeout(transientBannerTimer);
       if (sessionSaveTimer !== null) window.clearTimeout(sessionSaveTimer);
       if (watchTimer !== null) window.clearInterval(watchTimer);

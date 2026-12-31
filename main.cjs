@@ -14,6 +14,8 @@ let sidecarProc = null;
 let nextRpcId = 1;
 const pending = new Map();
 let isQuitting = false;
+let sidecarSaveStoppedLogged = false;
+let quitFlushResolver = null;
 
 let sidecarStatus = {
   connected: false,
@@ -116,6 +118,38 @@ function startSidecar() {
   }
 
   sidecarProc = proc;
+  sidecarSaveStoppedLogged = false;
+
+  const markStreamClosed = (streamName, err) => {
+    const isBrokenPipe = err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED");
+    if (sidecarProc === proc) {
+      sidecarProc = null;
+    }
+    rejectAllPending(`Sidecar ${streamName} error: ${err ? err.message : "closed"}`);
+    if (!isQuitting && !isBrokenPipe) {
+      broadcastStatus({
+        connected: false,
+        version: null,
+        protocolVersion: null,
+        detail: `通信エラー (${streamName}): ${err.message}`,
+      });
+    } else if (!isQuitting) {
+      broadcastStatus({
+        connected: false,
+        version: null,
+        protocolVersion: null,
+        detail: "停止しました (pipe closed)",
+      });
+    }
+  };
+
+  proc.stdin.on("error", (err) => markStreamClosed("stdin", err));
+  proc.stdout.on("error", (err) => markStreamClosed("stdout", err));
+  proc.stderr.on("error", (err) => {
+    if (!isQuitting) {
+      process.stderr.write(`[dosfolio-core] stderr error: ${err.message}\n`);
+    }
+  });
 
   const rl = readline.createInterface({ input: proc.stdout });
   rl.on("line", (line) => {
@@ -439,11 +473,34 @@ ipcMain.handle("sidecar:save-session", async (_event, sessionData) => {
   if (!sessionData || typeof sessionData !== "object") {
     throw new Error("sessionData must be an object");
   }
+  if (!sidecarProc || !sidecarProc.stdin || sidecarProc.stdin.destroyed) {
+    if (!sidecarSaveStoppedLogged) {
+      sidecarSaveStoppedLogged = true;
+      console.warn("[sidecar] save-session skipped because sidecar is not running");
+    }
+    return { skipped: true };
+  }
   const merged = {
     ...sessionData,
     windowBounds: lastWindowBounds ?? sessionData.windowBounds ?? null,
   };
-  return rpcCall("save_session", { session: merged });
+  try {
+    return await rpcCall("save_session", { session: merged });
+  } catch (err) {
+    if (!sidecarSaveStoppedLogged) {
+      sidecarSaveStoppedLogged = true;
+      console.warn(`[sidecar] save-session failed: ${err.message}`);
+    }
+    return { skipped: true };
+  }
+});
+
+ipcMain.on("app:quit-ready", () => {
+  if (quitFlushResolver) {
+    const resolve = quitFlushResolver;
+    quitFlushResolver = null;
+    resolve();
+  }
 });
 
 ipcMain.handle("session:get-window-bounds", () => lastWindowBounds);
@@ -473,14 +530,39 @@ app.whenReady().then(() => {
   });
 });
 
+async function requestRendererFlush() {
+  if (!mainWindow || mainWindow.isDestroyed() || !sidecarProc) return;
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (quitFlushResolver === done) {
+        quitFlushResolver = null;
+      }
+      resolve();
+    }, 1000);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    quitFlushResolver = done;
+    try {
+      mainWindow.webContents.send("app:prepare-quit");
+    } catch {
+      quitFlushResolver = null;
+      done();
+    }
+  });
+}
+
 app.on("before-quit", (event) => {
   if (isQuitting) return;
   if (sidecarProc) {
     event.preventDefault();
     isQuitting = true;
-    stopSidecar().finally(() => {
-      app.quit();
-    });
+    requestRendererFlush()
+      .then(() => stopSidecar())
+      .finally(() => {
+        app.quit();
+      });
   } else {
     isQuitting = true;
   }
