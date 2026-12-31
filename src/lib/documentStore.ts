@@ -121,6 +121,103 @@ export function createUntitledDocument(title: string, content: string): Document
   return doc;
 }
 
+export function restoreUntitledDocument(
+  docId: string,
+  title: string,
+  content: string,
+  isDirty: boolean,
+): DocumentRecord {
+  const existing = documents.get(docId);
+  if (existing) return existing;
+  const m = /^untitled-(\d+)$/.exec(docId);
+  if (m) {
+    const num = Number(m[1]);
+    if (Number.isFinite(num) && num >= untitledSeq) {
+      untitledSeq = num + 1;
+    }
+  }
+  const doc: DocumentRecord = {
+    id: docId,
+    title,
+    path: null,
+    resolvedPath: null,
+    encoding: "UTF-8",
+    bom: false,
+    eol: "LF",
+    mixedEol: false,
+    trailingNewline: content.endsWith("\n"),
+    isSymlink: false,
+    hardlinkCount: 1,
+    bytes: content.length,
+    mtimeMs: 0,
+    inode: null,
+    externalState: "none",
+    keepExternalOverride: false,
+    plainTextMode: false,
+    longLineNoHighlight: false,
+    previewAutoUpdate: true,
+    content,
+    version: isDirty ? 1 : 0,
+    savedVersion: 0,
+    undoStack: [],
+    redoStack: [],
+    views: new Set(),
+  };
+  documents.set(docId, doc);
+  return doc;
+}
+
+export function restoreFileDocument(
+  file: ReadFileResult,
+  recovery?: RecoveryEntry,
+): DocumentRecord {
+  const existing = documents.get(file.resolvedPath);
+  if (existing) return existing;
+  const hasRecovery = Boolean(recovery);
+  const content = recovery ? recovery.content : file.content;
+  const baselineMtime =
+    recovery && typeof recovery.diskMtimeMs === "number" ? recovery.diskMtimeMs : file.mtimeMs;
+  const baselineBytes =
+    recovery && typeof recovery.diskBytes === "number" ? recovery.diskBytes : file.bytes;
+  const baselineInode =
+    recovery && recovery.diskInode !== undefined ? recovery.diskInode : file.inode;
+  const changedWhileClosed =
+    hasRecovery &&
+    (baselineMtime !== file.mtimeMs ||
+      baselineBytes !== file.bytes ||
+      baselineInode !== file.inode);
+
+  const doc: DocumentRecord = {
+    id: file.resolvedPath,
+    title: baseName(file.path),
+    path: file.path,
+    resolvedPath: file.resolvedPath,
+    encoding: file.encoding,
+    bom: file.bom,
+    eol: file.eol,
+    mixedEol: file.mixedEol,
+    trailingNewline: file.trailingNewline,
+    isSymlink: file.isSymlink,
+    hardlinkCount: file.hardlinkCount,
+    bytes: baselineBytes,
+    mtimeMs: baselineMtime,
+    inode: baselineInode,
+    externalState: changedWhileClosed ? "modified" : "none",
+    keepExternalOverride: false,
+    plainTextMode: file.plainTextMode,
+    longLineNoHighlight: file.longLineNoHighlight,
+    previewAutoUpdate: file.previewAutoUpdate,
+    content,
+    version: hasRecovery ? 1 : 0,
+    savedVersion: 0,
+    undoStack: [],
+    redoStack: [],
+    views: new Set(),
+  };
+  documents.set(doc.id, doc);
+  return doc;
+}
+
 export function attachView(docId: string, view: EditorView) {
   documents.get(docId)?.views.add(view);
 }

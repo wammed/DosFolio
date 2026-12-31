@@ -103,6 +103,39 @@ interface RenderMarkdownResult {
   convertMs: number;
 }
 
+interface RecoveryEntry {
+  docId: string;
+  path: string | null;
+  content: string;
+  diskMtimeMs: number | null;
+  diskBytes: number | null;
+  diskInode: number | null;
+  updatedAtMs: number;
+}
+
+interface SessionTabData {
+  docId: string;
+  title: string;
+  path: string | null;
+  pane: "left" | "right";
+  locked: boolean;
+  cursorFrom: number;
+  cursorTo: number;
+  scrollTop: number;
+  isBinary: boolean;
+}
+
+interface SessionData {
+  version: number;
+  workspaceRoot: string | null;
+  activePane: "left" | "right";
+  leftRatio: number;
+  activeLeftIndex: number | null;
+  activeRightIndex: number | null;
+  windowBounds?: { x: number; y: number; width: number; height: number } | null;
+  tabs: SessionTabData[];
+}
+
 interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
@@ -117,8 +150,18 @@ interface DosFolioBridge {
     files: WatchedFileInput[],
     workspaceRoot?: string | null,
   ) => Promise<{ events: FileWatchEvent[] }>;
-  writeRecovery: (params: { docId: string; path: string | null; content: string }) => Promise<{ path: string }>;
+  writeRecovery: (params: {
+    docId: string;
+    path: string | null;
+    content: string;
+    diskMtimeMs?: number | null;
+    diskBytes?: number | null;
+    diskInode?: number | null;
+  }) => Promise<{ path: string }>;
   removeRecovery: (docId: string) => Promise<{ removed: boolean }>;
+  listRecovery: () => Promise<{ entries: RecoveryEntry[] }>;
+  loadSession: () => Promise<{ session: SessionData | null }>;
+  saveSession: (sessionData: SessionData) => Promise<{ path: string }>;
   openExternalPath: (filePath: string) => Promise<string>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;

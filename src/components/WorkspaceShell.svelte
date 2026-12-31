@@ -18,6 +18,8 @@
     listWatchedDocuments,
     markDocumentSaved,
     renameTrackedDocument,
+    restoreFileDocument,
+    restoreUntitledDocument,
     setDocumentExternalState,
     sharedRedo,
     sharedUndo,
@@ -93,7 +95,10 @@
   let transientBannerTimer: number | null = null;
   let watchTimer: number | null = null;
   let recoveryTimer: number | null = null;
+  let sessionSaveTimer: number | null = null;
   let watchBusy = false;
+  let sessionInitStarted = false;
+  let sessionReady = false;
 
   function showTransientWarning(pane: PaneId, message: string) {
     moveInfo = message;
@@ -367,7 +372,12 @@
     syncPaneVisibility("right");
   }
 
-  async function openDocumentTab(pane: PaneId, doc: DocumentRecord, locked = false) {
+  async function openDocumentTab(
+    pane: PaneId,
+    doc: DocumentRecord,
+    locked = false,
+    shouldFocus = true,
+  ) {
     const id = `tab-${nextTabSeq++}`;
     const tab: EditorTab = {
       id,
@@ -383,14 +393,19 @@
     };
     tabs = [...tabs, tab];
     activeTabId = { ...activeTabId, [pane]: id };
-    activePane = pane;
+    if (shouldFocus) {
+      activePane = pane;
+    }
     await tick();
 
     const host = hostForPane(pane);
     const cm = createViewForTab(tab.id, doc.id, doc.content, host, locked);
     syncAllPaneVisibility();
-    cm.focus();
-    updateCursorFromView(cm);
+    if (shouldFocus) {
+      cm.focus();
+      updateCursorFromView(cm);
+    }
+    return tab;
   }
 
   async function openNewTab(pane: PaneId, title: string, _path: string | null, content: string) {
@@ -796,6 +811,9 @@
           docId: doc.id,
           path: doc.path,
           content: doc.content,
+          diskMtimeMs: doc.path ? doc.mtimeMs : null,
+          diskBytes: doc.path ? doc.bytes : null,
+          diskInode: doc.path ? doc.inode : null,
         });
       } catch {
         // Best-effort periodic snapshot
@@ -803,19 +821,261 @@
     }
   }
 
+  function buildSessionSnapshot(): SessionData {
+    const leftTabs = tabs.filter((t) => t.pane === "left");
+    const rightTabs = tabs.filter((t) => t.pane === "right");
+    const activeLeftIdx = activeTabId.left
+      ? leftTabs.findIndex((t) => t.id === activeTabId.left)
+      : -1;
+    const activeRightIdx = activeTabId.right
+      ? rightTabs.findIndex((t) => t.id === activeTabId.right)
+      : -1;
+
+    const sessionTabs: SessionTabData[] = tabs.map((t) => {
+      const cm = viewMap.get(t.id);
+      const sel = cm?.state.selection.main;
+      return {
+        docId: t.docId,
+        title: t.title,
+        path: t.path,
+        pane: t.pane,
+        locked: t.locked,
+        cursorFrom: sel ? sel.from : 0,
+        cursorTo: sel ? sel.to : 0,
+        scrollTop: cm ? cm.scrollDOM.scrollTop : 0,
+        isBinary: Boolean(t.isBinary),
+      };
+    });
+
+    return {
+      version: 1,
+      workspaceRoot,
+      activePane,
+      leftRatio,
+      activeLeftIndex: activeLeftIdx >= 0 ? activeLeftIdx : null,
+      activeRightIndex: activeRightIdx >= 0 ? activeRightIdx : null,
+      tabs: sessionTabs,
+    };
+  }
+
+  async function persistSessionNow() {
+    const bridge = window.dosfolio;
+    if (!bridge || !sessionReady) return;
+    try {
+      await bridge.saveSession(buildSessionSnapshot());
+    } catch {
+      // Best-effort session persistence
+    }
+  }
+
+  function scheduleSaveSession() {
+    if (!sessionReady) return;
+    if (sessionSaveTimer !== null) {
+      window.clearTimeout(sessionSaveTimer);
+    }
+    sessionSaveTimer = window.setTimeout(() => {
+      sessionSaveTimer = null;
+      void persistSessionNow();
+    }, 600);
+  }
+
+  async function restoreSessionOrWelcome() {
+    if (sessionInitStarted) return;
+    sessionInitStarted = true;
+    const bridge = window.dosfolio;
+    if (!bridge) {
+      await openNewTab(
+        "left",
+        "Welcome",
+        null,
+        "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
+      );
+      return;
+    }
+
+    try {
+      const [{ session }, { entries: recoveryEntries }] = await Promise.all([
+        bridge.loadSession(),
+        bridge.listRecovery(),
+      ]);
+
+      if (!session || !Array.isArray(session.tabs) || session.tabs.length === 0) {
+        if (session?.workspaceRoot) {
+          workspaceRoot = session.workspaceRoot;
+          void refreshWorkspace(session.workspaceRoot);
+        }
+        if (session && typeof session.leftRatio === "number") {
+          leftRatio = Math.min(0.8, Math.max(0.2, session.leftRatio));
+        }
+        await openNewTab(
+          "left",
+          "Welcome",
+          null,
+          "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n左の「ファイルを開く…」またはタブバーの「開く」からファイルを開けます。\n\n日本語と English の入力・編集・ペイン間移動（⇄）を試せます。\n",
+        );
+        sessionReady = true;
+        return;
+      }
+
+      const recoveryByDocId = new Map<string, RecoveryEntry>();
+      const recoveryByPath = new Map<string, RecoveryEntry>();
+      for (const rec of recoveryEntries) {
+        recoveryByDocId.set(rec.docId, rec);
+        if (rec.path) recoveryByPath.set(rec.path, rec);
+      }
+
+      if (typeof session.leftRatio === "number") {
+        leftRatio = Math.min(0.8, Math.max(0.2, session.leftRatio));
+      }
+      if (session.workspaceRoot) {
+        workspaceRoot = session.workspaceRoot;
+        void refreshWorkspace(session.workspaceRoot);
+      }
+
+      const restoredLeftIds: string[] = [];
+      const restoredRightIds: string[] = [];
+
+      for (const sTab of session.tabs) {
+        const pane: PaneId = sTab.pane === "right" ? "right" : "left";
+        const bucket = pane === "left" ? restoredLeftIds : restoredRightIds;
+
+        if (sTab.path) {
+          try {
+            const file = await bridge.readFile(sTab.path);
+            if (file.kind === "binary") {
+              await openBinaryTab(pane, file);
+              const created = tabs[tabs.length - 1];
+              if (created) bucket.push(created.id);
+              continue;
+            }
+            const rec =
+              recoveryByDocId.get(file.resolvedPath) ??
+              recoveryByDocId.get(sTab.docId) ??
+              recoveryByPath.get(sTab.path);
+            const doc = restoreFileDocument(file, rec);
+            const created = await openDocumentTab(pane, doc, Boolean(sTab.locked), false);
+            if (created) {
+              bucket.push(created.id);
+              const cm = viewMap.get(created.id);
+              if (cm) {
+                const maxPos = cm.state.doc.length;
+                const from = Math.max(0, Math.min(maxPos, sTab.cursorFrom ?? 0));
+                const to = Math.max(0, Math.min(maxPos, sTab.cursorTo ?? from));
+                cm.dispatch({ selection: { anchor: from, head: to } });
+                const top = sTab.scrollTop ?? 0;
+                cm.scrollDOM.scrollTop = top;
+                requestAnimationFrame(() => {
+                  cm.scrollDOM.scrollTop = top;
+                });
+              }
+            }
+          } catch {
+            // Skip deleted/unreadable files without blocking startup (D21)
+          }
+        } else {
+          const rec = recoveryByDocId.get(sTab.docId);
+          const doc = restoreUntitledDocument(
+            sTab.docId || `untitled-${nextTabSeq}`,
+            sTab.title || "無題",
+            rec ? rec.content : "",
+            Boolean(rec),
+          );
+          const created = await openDocumentTab(pane, doc, Boolean(sTab.locked), false);
+          if (created) {
+            bucket.push(created.id);
+            const cm = viewMap.get(created.id);
+            if (cm) {
+              const maxPos = cm.state.doc.length;
+              const from = Math.max(0, Math.min(maxPos, sTab.cursorFrom ?? 0));
+              const to = Math.max(0, Math.min(maxPos, sTab.cursorTo ?? from));
+              cm.dispatch({ selection: { anchor: from, head: to } });
+              const top = sTab.scrollTop ?? 0;
+              cm.scrollDOM.scrollTop = top;
+              requestAnimationFrame(() => {
+                cm.scrollDOM.scrollTop = top;
+              });
+            }
+          }
+        }
+      }
+
+      if (restoredLeftIds.length === 0 && restoredRightIds.length === 0) {
+        await openNewTab(
+          "left",
+          "Welcome",
+          null,
+          "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
+        );
+      } else {
+        const nextLeftActive =
+          session.activeLeftIndex !== null && restoredLeftIds[session.activeLeftIndex]
+            ? restoredLeftIds[session.activeLeftIndex]
+            : (restoredLeftIds[restoredLeftIds.length - 1] ?? null);
+        const nextRightActive =
+          session.activeRightIndex !== null && restoredRightIds[session.activeRightIndex]
+            ? restoredRightIds[session.activeRightIndex]
+            : (restoredRightIds[restoredRightIds.length - 1] ?? null);
+        activeTabId = { left: nextLeftActive, right: nextRightActive };
+        activePane = session.activePane === "right" && nextRightActive ? "right" : nextLeftActive ? "left" : "right";
+        syncAllPaneVisibility();
+        const focusId = activeTabId[activePane];
+        if (focusId) {
+          const cm = viewMap.get(focusId);
+          if (cm) {
+            requestAnimationFrame(() => {
+              cm.focus();
+              updateCursorFromView(cm);
+            });
+          }
+        }
+      }
+      sessionReady = true;
+    } catch {
+      await openNewTab(
+        "left",
+        "Welcome",
+        null,
+        "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
+      );
+      sessionReady = true;
+    }
+  }
+
+  $effect(() => {
+    if (connected && !sessionInitStarted) {
+      void restoreSessionOrWelcome();
+    }
+  });
+
+  // Persist session whenever layout/tabs change (debounced)
+  $effect(() => {
+    void tabs.length;
+    void activeTabId.left;
+    void activeTabId.right;
+    void activePane;
+    void leftRatio;
+    void workspaceRoot;
+    void tabs.map((t) => `${t.id}:${t.pane}:${t.locked}:${t.path ?? ""}`).join("|");
+    scheduleSaveSession();
+  });
+
   onMount(() => {
-    void openNewTab(
-      "left",
-      "Welcome",
-      null,
-      "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n左の「ファイルを開く…」またはタブバーの「開く」から UTF-8 ファイルを開けます。\n\n日本語と English の入力・編集・ペイン間移動（⇄）を試せます。\n",
-    );
+    const onBeforeUnload = () => {
+      void flushRecoveryBuffers();
+      void persistSessionNow();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
 
     watchTimer = window.setInterval(() => void pollExternalChanges(), 1500);
-    recoveryTimer = window.setInterval(() => void flushRecoveryBuffers(), 5000);
+    recoveryTimer = window.setInterval(() => {
+      void flushRecoveryBuffers();
+      void persistSessionNow();
+    }, 5000);
 
     return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
       if (transientBannerTimer !== null) window.clearTimeout(transientBannerTimer);
+      if (sessionSaveTimer !== null) window.clearTimeout(sessionSaveTimer);
       if (watchTimer !== null) window.clearInterval(watchTimer);
       if (recoveryTimer !== null) window.clearInterval(recoveryTimer);
       for (const cm of viewMap.values()) {

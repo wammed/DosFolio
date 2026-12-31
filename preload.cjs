@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld("dosfolio", {
     ipcRenderer.invoke("sidecar:check-file-changes", files, workspaceRoot),
   writeRecovery: (params) => ipcRenderer.invoke("sidecar:write-recovery", params),
   removeRecovery: (docId) => ipcRenderer.invoke("sidecar:remove-recovery", docId),
+  listRecovery: () => ipcRenderer.invoke("sidecar:list-recovery"),
+  loadSession: () => ipcRenderer.invoke("sidecar:load-session"),
+  saveSession: (sessionData) => ipcRenderer.invoke("sidecar:save-session", sessionData),
   openExternalPath: (filePath) => ipcRenderer.invoke("shell:open-external-path", filePath),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {

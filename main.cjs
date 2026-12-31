@@ -1,7 +1,7 @@
 const { performance } = require("node:perf_hooks");
 const processStartMs = performance.now();
 
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -216,17 +216,78 @@ async function stopSidecar() {
   sidecarProc = null;
 }
 
+// [Step 1.4] Session window bounds read/restore helpers (with off-screen fallback).
+function getSessionFilePath() {
+  const xdg = process.env.XDG_CONFIG_HOME;
+  if (xdg && xdg.length > 0) {
+    return path.join(xdg, "dosfolio", "session.json");
+  }
+  const home = process.env.HOME;
+  if (home && home.length > 0) {
+    return path.join(home, ".config", "dosfolio", "session.json");
+  }
+  return path.join(app.getPath("temp"), "dosfolio", "session.json");
+}
+
+function readInitialWindowBounds() {
+  const fallback = { width: 960, height: 640 };
+  try {
+    const p = getSessionFilePath();
+    if (!fs.existsSync(p)) return fallback;
+    const raw = fs.readFileSync(p, "utf8");
+    const parsed = JSON.parse(raw);
+    const b = parsed && parsed.windowBounds;
+    if (!b || typeof b.width !== "number" || typeof b.height !== "number") {
+      return fallback;
+    }
+    const width = Math.max(480, Math.round(b.width));
+    const height = Math.max(320, Math.round(b.height));
+    if (typeof b.x !== "number" || typeof b.y !== "number") {
+      return { width, height };
+    }
+    const x = Math.round(b.x);
+    const y = Math.round(b.y);
+    const displays = screen.getAllDisplays();
+    const visible = displays.some((d) => {
+      const wa = d.workArea;
+      const overlapX = Math.min(x + width, wa.x + wa.width) - Math.max(x, wa.x);
+      const overlapY = Math.min(y + height, wa.y + wa.height) - Math.max(y, wa.y);
+      return overlapX >= 80 && overlapY >= 60;
+    });
+    return visible ? { x, y, width, height } : { width, height };
+  } catch {
+    return fallback;
+  }
+}
+
+let lastWindowBounds = null;
+
 function createWindow() {
+  const initialBounds = readInitialWindowBounds();
+  lastWindowBounds = {
+    x: initialBounds.x ?? 0,
+    y: initialBounds.y ?? 0,
+    width: initialBounds.width,
+    height: initialBounds.height,
+  };
   mainWindow = new BrowserWindow({
     title: "DosFolio",
-    width: 960,
-    height: 640,
+    ...initialBounds,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  const captureBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) return;
+    const b = mainWindow.getBounds();
+    lastWindowBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+  };
+  captureBounds();
+  mainWindow.on("resize", captureBounds);
+  mainWindow.on("move", captureBounds);
 
   const devUrl = process.env.ELECTRON_DEV_URL;
   if (devUrl) {
@@ -365,6 +426,27 @@ ipcMain.handle("sidecar:remove-recovery", async (_event, docId) => {
   }
   return rpcCall("remove_recovery_buffer", { docId });
 });
+
+ipcMain.handle("sidecar:list-recovery", async () => {
+  return rpcCall("list_recovery_buffers");
+});
+
+ipcMain.handle("sidecar:load-session", async () => {
+  return rpcCall("load_session");
+});
+
+ipcMain.handle("sidecar:save-session", async (_event, sessionData) => {
+  if (!sessionData || typeof sessionData !== "object") {
+    throw new Error("sessionData must be an object");
+  }
+  const merged = {
+    ...sessionData,
+    windowBounds: lastWindowBounds ?? sessionData.windowBounds ?? null,
+  };
+  return rpcCall("save_session", { session: merged });
+});
+
+ipcMain.handle("session:get-window-bounds", () => lastWindowBounds);
 
 ipcMain.handle("shell:open-external-path", async (_event, filePath) => {
   if (typeof filePath !== "string" || filePath.length === 0) {

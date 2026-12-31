@@ -600,24 +600,47 @@ fn stable_hash_hex(key: &str) -> String {
     format!("{hash:016x}")
 }
 
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryEntry {
+    pub doc_id: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    pub content: String,
+    #[serde(default)]
+    pub disk_mtime_ms: Option<u64>,
+    #[serde(default)]
+    pub disk_bytes: Option<u64>,
+    #[serde(default)]
+    pub disk_inode: Option<u64>,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
 /// Writes an unsaved buffer snapshot under `~/.cache/dosfolio/recovery/` (D14).
 pub fn write_recovery_buffer(
     doc_id: &str,
     path: Option<&str>,
     content: &str,
+    disk_mtime_ms: Option<u64>,
+    disk_bytes: Option<u64>,
+    disk_inode: Option<u64>,
 ) -> Result<String, String> {
     let dir = recovery_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create recovery dir: {e}"))?;
     let target = dir.join(format!("{}.json", stable_hash_hex(doc_id)));
-    let payload = serde_json::json!({
-        "docId": doc_id,
-        "path": path,
-        "content": content,
-        "updatedAtMs": SystemTime::now()
+    let payload = RecoveryEntry {
+        doc_id: doc_id.to_string(),
+        path: path.map(str::to_string),
+        content: content.to_string(),
+        disk_mtime_ms,
+        disk_bytes,
+        disk_inode,
+        updated_at_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64,
-    });
+    };
     let data = serde_json::to_vec(&payload)
         .map_err(|e| format!("Failed to serialize recovery data: {e}"))?;
     let tmp = dir.join(format!(
@@ -628,6 +651,27 @@ pub fn write_recovery_buffer(
     fs::write(&tmp, &data).map_err(|e| format!("Failed to write recovery tmp: {e}"))?;
     fs::rename(&tmp, &target).map_err(|e| format!("Failed to commit recovery file: {e}"))?;
     Ok(target.to_string_lossy().into_owned())
+}
+
+/// Lists all readable recovery snapshots under `~/.cache/dosfolio/recovery/`.
+pub fn list_recovery_buffers() -> Vec<RecoveryEntry> {
+    let dir = recovery_dir();
+    let Ok(read_dir) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for item in read_dir.flatten() {
+        let path = item.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(raw) = fs::read_to_string(&path)
+            && let Ok(parsed) = serde_json::from_str::<RecoveryEntry>(&raw)
+        {
+            entries.push(parsed);
+        }
+    }
+    entries
 }
 
 /// Removes a recovery snapshot after save or close.
@@ -844,10 +888,20 @@ mod tests {
     #[test]
     fn writes_and_removes_recovery_buffer() {
         let doc_id = format!("test-recovery-{}", std::process::id());
-        let saved_path = write_recovery_buffer(&doc_id, Some("/tmp/x.md"), "unsaved\n").unwrap();
+        let saved_path = write_recovery_buffer(
+            &doc_id,
+            Some("/tmp/x.md"),
+            "unsaved\n",
+            Some(123),
+            Some(45),
+            Some(678),
+        )
+        .unwrap();
         assert!(Path::new(&saved_path).exists());
         let body = fs::read_to_string(&saved_path).unwrap();
         assert!(body.contains("unsaved"));
+        let list = list_recovery_buffers();
+        assert!(list.iter().any(|e| e.doc_id == doc_id));
         remove_recovery_buffer(&doc_id).unwrap();
         assert!(!Path::new(&saved_path).exists());
     }

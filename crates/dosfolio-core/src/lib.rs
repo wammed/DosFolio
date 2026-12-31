@@ -3,6 +3,7 @@
 pub mod fs_io;
 pub mod markdown;
 pub mod search;
+pub mod session;
 
 use std::path::Path;
 use std::time::Instant;
@@ -413,9 +414,71 @@ where
                 };
             };
             let path = req.params.get("path").and_then(Value::as_str);
-            match fs_io::write_recovery_buffer(doc_id, path, content) {
+            let disk_mtime_ms = req.params.get("diskMtimeMs").and_then(Value::as_u64);
+            let disk_bytes = req.params.get("diskBytes").and_then(Value::as_u64);
+            let disk_inode = req.params.get("diskInode").and_then(Value::as_u64);
+            match fs_io::write_recovery_buffer(
+                doc_id,
+                path,
+                content,
+                disk_mtime_ms,
+                disk_bytes,
+                disk_inode,
+            ) {
                 Ok(recovery_path) => HandleOutcome {
                     response: Some(RpcResponse::ok(id, json!({ "path": recovery_path }))),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
+        "list_recovery_buffers" => {
+            let entries = fs_io::list_recovery_buffers();
+            HandleOutcome {
+                response: Some(RpcResponse::ok(id, json!({ "entries": entries }))),
+                should_exit: false,
+            }
+        }
+        "load_session" => match session::load_session() {
+            Ok(data) => HandleOutcome {
+                response: Some(RpcResponse::ok(id, json!({ "session": data }))),
+                should_exit: false,
+            },
+            Err(msg) => HandleOutcome {
+                response: Some(RpcResponse::err(id, -32000, msg)),
+                should_exit: false,
+            },
+        },
+        "save_session" => {
+            let Some(raw_session) = req.params.get("session").cloned() else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing object field `session`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let parsed: session::SessionData = match serde_json::from_value(raw_session) {
+                Ok(d) => d,
+                Err(e) => {
+                    return HandleOutcome {
+                        response: Some(RpcResponse::err(
+                            id,
+                            -32602,
+                            format!("Invalid session payload: {e}"),
+                        )),
+                        should_exit: false,
+                    };
+                }
+            };
+            match session::save_session(&parsed) {
+                Ok(p) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!({ "path": p }))),
                     should_exit: false,
                 },
                 Err(msg) => HandleOutcome {
