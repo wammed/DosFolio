@@ -100,7 +100,7 @@
   }
 
   .node-row:hover {
-    background: #8882;
+    background: var(--df-hover);
   }
 
   .is-dir .name {
@@ -127,7 +127,7 @@
 
   .tree-error {
     font-size: 11px;
-    color: #dc2626;
+    color: var(--df-status-error);
     padding: 2px 8px;
   }
 </style>

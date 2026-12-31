@@ -184,6 +184,26 @@ interface EditorConfigProps {
   matchedFiles: string[];
 }
 
+interface ResolvedTheme {
+  id: string;
+  name: string;
+  category: string;
+  mode: "dark" | "light";
+  source: "preset" | "user";
+  colors: Record<string, string>;
+  syntax: Record<string, string>;
+  status: Record<string, string>;
+}
+
+interface ThemeSummary {
+  id: string;
+  selector: string;
+  name: string;
+  category: string;
+  mode: "dark" | "light";
+  source: "preset" | "user";
+}
+
 interface LoadSettingsResult {
   ok: boolean;
   configDir: string;
@@ -195,6 +215,9 @@ interface LoadSettingsResult {
   keybindings: Record<string, string>;
   snippetsCount: number;
   editorconfig: EditorConfigProps;
+  theme: ResolvedTheme;
+  themeValid: boolean;
+  availableThemes: ThemeSummary[];
   errors: SettingsDiagnostic[];
   warnings: SettingsDiagnostic[];
   watchFingerprint: string;

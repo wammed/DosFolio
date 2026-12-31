@@ -169,17 +169,17 @@
     max-height: 70vh;
     display: flex;
     flex-direction: column;
-    background: Canvas;
-    color: CanvasText;
-    border: 1px solid #8886;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
     border-radius: 6px;
-    box-shadow: 0 12px 32px #0005;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
     overflow: hidden;
   }
 
   .input-row {
     padding: 8px;
-    border-bottom: 1px solid #8884;
+    border-bottom: 1px solid var(--df-color-border);
   }
 
   .input-row input {
@@ -187,11 +187,15 @@
     box-sizing: border-box;
     font-size: 14px;
     padding: 6px 10px;
-    border: 1px solid #8885;
+    border: 1px solid var(--df-color-border);
     border-radius: 4px;
-    background: transparent;
-    color: inherit;
+    background: var(--df-color-background);
+    color: var(--df-color-main_text);
     outline: none;
+  }
+
+  .input-row input:focus {
+    border-color: var(--df-color-focus_border);
   }
 
   .meta-row {
@@ -199,8 +203,8 @@
     justify-content: space-between;
     padding: 4px 10px;
     font-size: 11px;
-    opacity: 0.7;
-    border-bottom: 1px solid #8882;
+    color: var(--df-color-sub_text);
+    border-bottom: 1px solid var(--df-border-subtle);
   }
 
   .results {
@@ -231,7 +235,7 @@
   }
 
   .result-row.selected {
-    background: #3b82f633;
+    background: var(--df-accent-soft);
   }
 
   .hit-path {

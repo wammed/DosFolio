@@ -15,6 +15,7 @@ use serde_json::Value;
 use toml_edit::{DocumentMut, Item};
 
 use crate::editorconfig::{self, EditorConfigProps};
+use crate::themes::{self, ResolvedTheme, ThemeSummary};
 
 pub const CONFIG_SCHEMA_VERSION: i64 = 1;
 pub const KEYBINDINGS_SCHEMA_VERSION: i64 = 1;
@@ -49,8 +50,14 @@ font_family = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Got
 font_size = 14
 
 [theme]
-# テーマ ID（固定プリセットまたは themes.toml のユーザーテーマ）
-name = "classic-dark"
+# テーマ ID（固定プリセット 25個、またはユーザーテーマは "user:<id>"）
+# 固定プリセット例:
+#   Classic: porcelain, inkstone, sepia-archive, slate-standard, forest-ledger, burgundy
+#   Studio / Minimal: graphite, mist, ocean-slate, sakura-paper, sand
+#   Neon: neon-noir, magenta-pulse, laser-lime, electric-cyan, ultraviolet
+#   Cyber: terminal-green, amber-terminal, ice-circuit, synthwave-grid, cyber-rose
+#   Retro / Nature: coffee-house, matcha, autumn, lavender-dusk
+name = "inkstone"
 
 [file]
 # 新規ファイルの既定改行コード ("LF" | "CRLF" | "CR")
@@ -77,10 +84,25 @@ schema_version = 1
 
 const DEFAULT_SNIPPETS_TOML: &str = include_str!("../assets/snippets.toml");
 
-const DEFAULT_THEMES_TOML: &str = r#"# DosFolio ユーザーテーマ定義 (themes.toml)
-# 塊2で読み込み・適用を行います。既存ファイルがある場合は上書きされません。
+const DEFAULT_THEMES_TOML: &str = "\
+# DosFolio ユーザーテーマ定義 (themes.toml)
+# D35: ユーザーテーマはすべてこの1ファイルへ記述します。
+# 色指定は #RGB / #RRGGBB / #RRGGBBAA のみ許可（rgb() / hsl() は不可）。
+# 未指定の項目は mode (\"dark\" | \"light\") に応じた中立テーマから自動補完されます。
+# extends 継承は許可されません（書かれていた場合は警告して無視）。
+# 既存ファイルがある場合は起動時に上書きされません。
+#
+# 例 (config.toml で name = \"user:midnight-desk\" として選択):
+# [themes.midnight-desk]
+# name = \"Midnight Desk\"
+# mode = \"dark\"
+#
+# [themes.midnight-desk.colors]
+# background = \"#181B22\"
+# main_text = \"#E6EDF3\"
+# accent = \"#60A5FA\"
 schema_version = 1
-"#;
+";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +138,7 @@ impl Default for SettingsValues {
             word_wrap: true,
             font_family: DEFAULT_FONT_FAMILY.to_string(),
             font_size: 14,
-            theme_name: "classic-dark".to_string(),
+            theme_name: "inkstone".to_string(),
             default_eol: "LF".to_string(),
             default_encoding: "UTF-8".to_string(),
         }
@@ -155,6 +177,9 @@ pub struct LoadSettingsResult {
     pub keybindings: BTreeMap<String, String>,
     pub snippets_count: usize,
     pub editorconfig: EditorConfigProps,
+    pub theme: ResolvedTheme,
+    pub theme_valid: bool,
+    pub available_themes: Vec<ThemeSummary>,
     pub errors: Vec<SettingsDiagnostic>,
     pub warnings: Vec<SettingsDiagnostic>,
     pub watch_fingerprint: String,
@@ -230,7 +255,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             min: None,
             max: None,
             enum_values: None,
-            default_value: Value::from("classic-dark"),
+            default_value: Value::from("inkstone"),
             description: "使用するテーマ ID",
             workspace_overridable: false,
         },
@@ -959,6 +984,7 @@ pub fn compute_watch_fingerprint(
         file_stamp(&dir.join("config.toml")),
         file_stamp(&dir.join("keybindings.toml")),
         file_stamp(&dir.join("snippets.toml")),
+        file_stamp(&dir.join("themes.toml")),
     ];
     if let Some(ws) = workspace_root {
         parts.push(file_stamp(&ws.join(".dosfolio.toml")));
@@ -1105,10 +1131,14 @@ pub fn load_settings_from(
         }
     }
 
+    let loaded_themes = themes::load_themes(&dir.join("themes.toml"), &effective.theme_name);
+    errors.extend(loaded_themes.errors);
+    warnings.extend(loaded_themes.warnings);
+
     let watch_fingerprint = compute_watch_fingerprint(dir, workspace_root, active_file);
 
     LoadSettingsResult {
-        ok: config_ok && errors.is_empty(),
+        ok: config_ok,
         config_dir: dir.to_string_lossy().into_owned(),
         paths,
         schema,
@@ -1118,6 +1148,9 @@ pub fn load_settings_from(
         keybindings,
         snippets_count,
         editorconfig: ec_props,
+        theme: loaded_themes.active,
+        theme_valid: loaded_themes.active_valid,
+        available_themes: loaded_themes.available,
         errors,
         warnings,
         watch_fingerprint,

@@ -7,6 +7,11 @@
   import { createEditorRelocator } from "../spike/relocate";
   import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
   import {
+    applyThemeCssVars,
+    buildCodeMirrorThemeExtension,
+    editorThemeCssVars,
+  } from "../lib/theme";
+  import {
     applyLocalChange,
     applyReloadedDocument,
     attachView,
@@ -86,6 +91,7 @@
   const relocatorMap = new Map<string, ReturnType<typeof createEditorRelocator>>();
   const lockCompartmentMap = new Map<string, Compartment>();
   const settingsCompartmentMap = new Map<string, Compartment>();
+  const themeCompartmentMap = new Map<string, Compartment>();
   const visibilityCompartmentMap = new Map<string, Compartment>();
   const lastAppliedSettingsKeyMap = new Map<string, string>();
   const lockNotifiedTabs = new Set<string>();
@@ -101,11 +107,13 @@
     fontFamily:
       'ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Gothic ProN", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace',
     fontSize: 14,
-    themeName: "classic-dark",
+    themeName: "inkstone",
     defaultEol: "LF",
     defaultEncoding: "UTF-8",
   };
   let effectiveSettings = $state<SettingsValues>({ ...DEFAULT_SETTINGS });
+  let activeTheme = $state<ResolvedTheme | null>(null);
+  let lastAppliedThemeKey = "";
   let configPaths = $state<ConfigFilePaths | null>(null);
   let keybindingOverrides = $state<Record<string, string>>({});
   let settingsErrors = $state<SettingsDiagnostic[]>([]);
@@ -307,6 +315,25 @@
     }
   }
 
+  function themeKey(theme: ResolvedTheme): string {
+    return JSON.stringify([theme.id, theme.mode, theme.colors, theme.syntax, theme.status]);
+  }
+
+  function applyTheme(theme: ResolvedTheme) {
+    activeTheme = theme;
+    applyThemeCssVars(theme);
+    const key = themeKey(theme);
+    if (key === lastAppliedThemeKey) return;
+    lastAppliedThemeKey = key;
+    const ext = buildCodeMirrorThemeExtension(theme);
+    for (const [tabId, cm] of viewMap.entries()) {
+      const comp = themeCompartmentMap.get(tabId);
+      if (comp) {
+        cm.dispatch({ effects: comp.reconfigure(ext) });
+      }
+    }
+  }
+
   async function reloadSettings(reason: "init" | "save" | "poll" | "workspace" = "init") {
     const bridge = window.dosfolio;
     if (!bridge || !connected) return;
@@ -320,6 +347,14 @@
       settingsWarnings = res.warnings;
       keybindingOverrides = res.keybindings ?? {};
 
+      // Apply theme only when valid; otherwise keep the previously active valid theme (D35)
+      if (res.themeValid && res.theme) {
+        applyTheme(res.theme);
+      } else if (!activeTheme && res.theme) {
+        // First startup with invalid theme: fall back to neutral default preset returned by core
+        applyTheme(res.theme);
+      }
+
       if (res.ok) {
         effectiveSettings = res.effective;
         for (const t of tabs) {
@@ -331,7 +366,14 @@
           }
         }
         if (reason === "save" || reason === "poll") {
-          if (res.warnings.length > 0) {
+          if (!res.themeValid && res.errors.length > 0) {
+            showTransientWarning(
+              activePane,
+              `テーマエラー（直前のテーマを維持）: ${formatDiagnostic(res.errors[0])}`,
+            );
+          } else if (res.errors.length > 0) {
+            showTransientWarning(activePane, `設定エラー: ${formatDiagnostic(res.errors[0])}`);
+          } else if (res.warnings.length > 0) {
             const first = res.warnings[0];
             showTransientWarning(activePane, `設定警告: ${formatDiagnostic(first)}`);
           } else {
@@ -340,6 +382,8 @@
         } else if (reason === "workspace" && res.warnings.length > 0) {
           const disabled = res.warnings.find((w) => w.kind === "disabled") ?? res.warnings[0];
           showTransientWarning(activePane, `設定警告: ${formatDiagnostic(disabled)}`);
+        } else if (reason === "init" && res.errors.length > 0) {
+          showTransientWarning(activePane, `設定エラー: ${formatDiagnostic(res.errors[0])}`);
         } else if (reason === "init" && res.warnings.length > 0) {
           showTransientWarning(activePane, `設定警告: ${formatDiagnostic(res.warnings[0])}`);
         }
@@ -381,6 +425,7 @@
     const relocator = createEditorRelocator(() => viewMap.get(tabId) ?? null);
     const lockComp = new Compartment();
     const settingsComp = new Compartment();
+    const themeComp = new Compartment();
     const visComp = new Compartment();
     const sharedHistoryKeymap = Prec.highest(
       keymap.of([
@@ -445,6 +490,8 @@
         lockComp.of(EditorState.readOnly.of(initialLocked)),
         visComp.of([]),
         basicSetup,
+        editorThemeCssVars,
+        themeComp.of(activeTheme ? buildCodeMirrorThemeExtension(activeTheme) : []),
         editorDynamicTheme,
         settingsComp.of(buildEditorSettingsExtension(effectiveSettings)),
         EditorView.domEventHandlers({
@@ -511,6 +558,7 @@
     relocatorMap.set(tabId, relocator);
     lockCompartmentMap.set(tabId, lockComp);
     settingsCompartmentMap.set(tabId, settingsComp);
+    themeCompartmentMap.set(tabId, themeComp);
     visibilityCompartmentMap.set(tabId, visComp);
     attachView(docId, cm);
     return cm;
@@ -824,6 +872,7 @@
     relocatorMap.delete(tabId);
     lockCompartmentMap.delete(tabId);
     settingsCompartmentMap.delete(tabId);
+    themeCompartmentMap.delete(tabId);
     visibilityCompartmentMap.delete(tabId);
     lastAppliedSettingsKeyMap.delete(tabId);
     lockNotifiedTabs.delete(tabId);
@@ -1344,6 +1393,7 @@
       relocatorMap.clear();
       lockCompartmentMap.clear();
       settingsCompartmentMap.clear();
+      themeCompartmentMap.clear();
       visibilityCompartmentMap.clear();
       lastAppliedSettingsKeyMap.clear();
     };
@@ -1760,6 +1810,8 @@
     flex-direction: column;
     width: 100%;
     height: 100%;
+    background: var(--df-color-background);
+    color: var(--df-color-main_text);
   }
 
   .product-shell.dragging {
@@ -1778,7 +1830,8 @@
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid #8884;
+    background: var(--df-color-surface);
+    border-right: 1px solid var(--df-color-border);
   }
 
   .sidebar-header {
@@ -1788,8 +1841,8 @@
     padding: 5px 8px;
     font-size: 11px;
     letter-spacing: 0.06em;
-    opacity: 0.85;
-    border-bottom: 1px solid #8883;
+    color: var(--df-color-sub_text);
+    border-bottom: 1px solid var(--df-border-subtle);
   }
 
   .sidebar-header-actions {
@@ -1802,6 +1855,14 @@
     padding: 1px 6px;
     cursor: pointer;
     letter-spacing: 0;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
+    border-radius: 3px;
+  }
+
+  .mini-btn:hover {
+    border-color: var(--df-color-focus_border);
   }
 
   .sidebar-actions {
@@ -1809,7 +1870,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    border-bottom: 1px solid #8882;
+    border-bottom: 1px solid var(--df-border-subtle);
   }
 
   .workspace-meta {
@@ -1819,8 +1880,8 @@
     gap: 6px;
     padding: 4px 8px;
     font-size: 11px;
-    border-bottom: 1px solid #8882;
-    background: #8881;
+    border-bottom: 1px solid var(--df-border-subtle);
+    background: var(--df-hover);
   }
 
   .ws-name {
@@ -1847,12 +1908,20 @@
     padding: 4px 8px;
     font-size: 12px;
     cursor: pointer;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
+    border-radius: 3px;
+  }
+
+  .open-btn:hover {
+    border-color: var(--df-color-focus_border);
   }
 
   .placeholder {
     margin: 10px;
     font-size: 12px;
-    opacity: 0.65;
+    color: var(--df-color-sub_text_2);
     line-height: 1.5;
   }
 
@@ -1868,14 +1937,15 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    background: var(--df-color-background);
   }
 
   .tab-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid #8884;
-    background: #8881;
+    border-bottom: 1px solid var(--df-color-border);
+    background: var(--df-color-surface);
     min-height: 30px;
   }
 
@@ -1891,14 +1961,15 @@
     align-items: center;
     gap: 2px;
     padding: 2px 4px 2px 8px;
-    border-right: 1px solid #8883;
-    opacity: 0.75;
+    border-right: 1px solid var(--df-border-subtle);
+    color: var(--df-color-sub_text);
     white-space: nowrap;
   }
 
   .tab.active {
-    opacity: 1;
-    border-bottom: 2px solid #3b82f6;
+    color: var(--df-color-main_text);
+    background: var(--df-color-background);
+    border-bottom: 2px solid var(--df-color-accent);
   }
 
   .tab button {
@@ -1975,7 +2046,7 @@
   }
 
   .dirty-dot {
-    color: #d97706;
+    color: var(--df-status-warning);
     margin-right: 4px;
     font-size: 10px;
   }
@@ -1994,13 +2065,13 @@
   }
 
   .badge-modified {
-    background: #d9770633;
-    color: #d97706;
+    background: var(--df-warning-soft);
+    color: var(--df-status-warning);
   }
 
   .badge-deleted {
-    background: #dc262633;
-    color: #dc2626;
+    background: var(--df-error-soft);
+    color: var(--df-status-error);
   }
 
   .external-banner {
@@ -2010,8 +2081,8 @@
     gap: 8px;
     padding: 6px 12px;
     font-size: 12px;
-    background: #d9770622;
-    border-bottom: 1px solid #d9770666;
+    background: var(--df-warning-soft);
+    border-bottom: 1px solid var(--df-status-warning);
   }
 
   .transient-banner {
@@ -2019,8 +2090,8 @@
     align-items: center;
     padding: 5px 12px;
     font-size: 12px;
-    background: #d9770618;
-    border-bottom: 1px solid #d9770655;
+    background: var(--df-warning-soft);
+    border-bottom: 1px solid var(--df-status-warning);
     pointer-events: none;
   }
 
@@ -2034,6 +2105,10 @@
     font-size: 11px;
     padding: 2px 8px;
     cursor: pointer;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
+    border-radius: 3px;
   }
 
   .context-menu {
@@ -2042,11 +2117,11 @@
     display: flex;
     flex-direction: column;
     min-width: 190px;
-    background: Canvas;
-    color: CanvasText;
-    border: 1px solid #8886;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
     border-radius: 4px;
-    box-shadow: 0 8px 24px #0004;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     padding: 4px 0;
   }
 
@@ -2061,18 +2136,20 @@
   }
 
   .context-menu button:hover {
-    background: #3b82f628;
+    background: var(--df-accent-soft);
   }
 
   .splitter {
     width: 5px;
     flex-shrink: 0;
     cursor: col-resize;
-    background: #8882;
+    background: var(--df-color-surface);
+    border-left: 1px solid var(--df-border-subtle);
+    border-right: 1px solid var(--df-border-subtle);
   }
 
   .splitter:hover {
-    background: #3b82f688;
+    background: var(--df-accent-soft);
   }
 
   .status-bar {
@@ -2082,7 +2159,9 @@
     gap: 8px;
     padding: 3px 10px;
     font-size: 12px;
-    border-top: 1px solid #8884;
+    background: var(--df-color-surface);
+    color: var(--df-color-main_text);
+    border-top: 1px solid var(--df-color-border);
   }
 
   .status-left {
@@ -2095,33 +2174,33 @@
   }
 
   .status-bar.disconnected {
-    color: #c2410c;
+    color: var(--df-status-error);
   }
 
   .sep {
-    opacity: 0.4;
+    color: var(--df-color-sub_text_2);
   }
 
   .move-info {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 11px;
-    opacity: 0.85;
+    color: var(--df-color-sub_text);
   }
 
   .error-text {
-    color: #dc2626;
+    color: var(--df-status-error);
   }
 
   .dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #dc2626;
+    background: var(--df-status-error);
     flex-shrink: 0;
   }
 
   .dot.on {
-    background: #16a34a;
+    background: var(--df-status-success);
   }
 
   .harness-toggle {
@@ -2129,5 +2208,9 @@
     padding: 2px 8px;
     cursor: pointer;
     flex-shrink: 0;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
+    border-radius: 3px;
   }
 </style>

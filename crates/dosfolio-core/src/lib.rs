@@ -6,6 +6,7 @@ pub mod markdown;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod themes;
 
 use std::path::Path;
 use std::time::Instant;
