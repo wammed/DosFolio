@@ -31,6 +31,8 @@ pub const KNOWN_COMMAND_IDS: &[&str] = &[
     "file.open",
     "file.save",
     "settings.openConfig",
+    "preview.toggle",
+    "preview.toggleFollow",
 ];
 
 const DEFAULT_CONFIG_TOML: &str = r#"# DosFolio メイン設定ファイル (config.toml)
@@ -72,7 +74,8 @@ const DEFAULT_KEYBINDINGS_TOML: &str = r#"# DosFolio キーバインド差分設
 #
 # 使用可能なコマンド ID:
 #   "workspace.openFolder", "workspace.refresh", "search.quickOpen",
-#   "file.open", "file.save", "settings.openConfig"
+#   "file.open", "file.save", "settings.openConfig",
+#   "preview.toggle", "preview.toggleFollow"
 #
 # 例:
 # [bindings]

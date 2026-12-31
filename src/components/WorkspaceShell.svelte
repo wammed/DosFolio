@@ -5,7 +5,9 @@
   import { keymap } from "@codemirror/view";
   import { basicSetup, EditorView } from "codemirror";
   import { createEditorRelocator } from "../spike/relocate";
+  import { warmUpPreviewLibraries } from "../spike/preview";
   import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
+  import { isMarkdownFile } from "../lib/previewUtils";
   import {
     applyThemeCssVars,
     buildCodeMirrorThemeExtension,
@@ -33,6 +35,7 @@
     type DocumentRecord,
   } from "../lib/documentStore";
   import FileTreeNode from "./FileTreeNode.svelte";
+  import MarkdownPreviewPane from "./MarkdownPreviewPane.svelte";
   import QuickOpenModal from "./QuickOpenModal.svelte";
 
   interface Props {
@@ -57,6 +60,12 @@
     keepExternalOverride: boolean;
     isBinary?: boolean;
     binaryBytes?: number;
+    isPreview?: boolean;
+    previewFollow?: boolean;
+    previewTargetDocId?: string | null;
+    previewTargetPath?: string | null;
+    previewTargetTitle?: string | null;
+    previewTargetClosed?: boolean;
   }
 
   let { connected, coreVersion, statusDetail, onOpenHarness }: Props = $props();
@@ -76,6 +85,9 @@
   let errorMessage = $state<string | null>(null);
   let moveInfo = $state<string | null>(null);
   let dragging = $state(false);
+  let docRevision = $state(0);
+  let editorLineByDocId = $state<Record<string, number>>({});
+  const previewLastContentMap = new Map<string, { text: string; bytes: number }>();
 
   // [Step 1.2] Workspace, file tree, and fuzzy quick-open state
   let workspaceRoot = $state<string | null>(null);
@@ -158,10 +170,13 @@
     return pane === "left" ? leftHost : rightHost;
   }
 
-  function updateCursorFromView(view: EditorView) {
+  function updateCursorFromView(view: EditorView, docId?: string) {
     const head = view.state.selection.main.head;
     const line = view.state.doc.lineAt(head);
     cursorPos = { line: line.number, col: head - line.from + 1 };
+    if (docId) {
+      editorLineByDocId = { ...editorLineByDocId, [docId]: line.number };
+    }
   }
 
   function getActiveTab(pane: PaneId): EditorTab | null {
@@ -224,6 +239,7 @@
         return;
       }
       applyReloadedDocument(docId, res);
+      docRevision += 1;
       syncDocumentTabs(docId);
       void bridge.removeRecovery(docId);
       moveInfo = "外部の変更を再読み込みしました";
@@ -442,7 +458,10 @@
               return true;
             }
             const ok = sharedUndo(docId);
-            if (ok) syncDirtyFlags(docId);
+            if (ok) {
+              docRevision += 1;
+              syncDirtyFlags(docId);
+            }
             return true;
           },
         },
@@ -459,7 +478,10 @@
               return true;
             }
             const ok = sharedRedo(docId);
-            if (ok) syncDirtyFlags(docId);
+            if (ok) {
+              docRevision += 1;
+              syncDirtyFlags(docId);
+            }
             return true;
           },
         },
@@ -476,7 +498,10 @@
               return true;
             }
             const ok = sharedRedo(docId);
-            if (ok) syncDirtyFlags(docId);
+            if (ok) {
+              docRevision += 1;
+              syncDirtyFlags(docId);
+            }
             return true;
           },
         },
@@ -514,7 +539,7 @@
             if (current) {
               activePane = current.pane;
             }
-            updateCursorFromView(cm);
+            updateCursorFromView(cm, docId);
             return false;
           },
           compositionstart() {
@@ -539,11 +564,15 @@
                 update.changes,
                 update.state.doc.toString(),
               );
+              docRevision += 1;
               syncDirtyFlags(docId);
             }
           }
           if ((update.selectionSet || update.docChanged) && activeTabId[activePane] === tabId) {
-            updateCursorFromView(update.view);
+            updateCursorFromView(update.view, docId);
+          } else if (update.selectionSet) {
+            const line = update.view.state.doc.lineAt(update.view.state.selection.main.head).number;
+            editorLineByDocId = { ...editorLineByDocId, [docId]: line };
           }
         }),
       ],
@@ -553,6 +582,19 @@
     cm.dom.style.setProperty("--df-editor-font-size", `${effectiveSettings.fontSize}px`);
     cm.dom.style.setProperty("--df-editor-font-family", effectiveSettings.fontFamily);
     lastAppliedSettingsKeyMap.set(tabId, settingsKey(effectiveSettings));
+
+    const onScrollSync = () => {
+      try {
+        const block = cm.lineBlockAtHeight(cm.scrollDOM.scrollTop + 8);
+        const line = cm.state.doc.lineAt(block.from).number;
+        if (editorLineByDocId[docId] !== line) {
+          editorLineByDocId = { ...editorLineByDocId, [docId]: line };
+        }
+      } catch {
+        // Ignore transient geometry errors
+      }
+    };
+    cm.scrollDOM.addEventListener("scroll", onScrollSync, { passive: true });
 
     viewMap.set(tabId, cm);
     relocatorMap.set(tabId, relocator);
@@ -825,6 +867,171 @@
     }
   }
 
+  // [Step 1.6] Preview tab helpers (D10 / D11 / D21 / D33)
+  function findPreviewTab(): EditorTab | undefined {
+    return tabs.find((t) => t.isPreview);
+  }
+
+  function findOppositeActiveMarkdownTab(previewPane: PaneId): EditorTab | null {
+    const otherPane: PaneId = previewPane === "left" ? "right" : "left";
+    const other = getActiveTab(otherPane);
+    if (!other || other.isBinary || other.isPreview) return null;
+    return isMarkdownFile(other.path, other.title) ? other : null;
+  }
+
+  async function openOrFocusPreview() {
+    const existing = findPreviewTab();
+    if (existing) {
+      selectTab(existing.pane, existing.id);
+      return;
+    }
+    const targetPane: PaneId = activePane === "left" ? "right" : "left";
+    const sourceTab = findOppositeActiveMarkdownTab(targetPane);
+    const id = `tab-${nextTabSeq++}`;
+    const previewTab: EditorTab = {
+      id,
+      docId: `preview-${id}`,
+      title: "プレビュー",
+      path: null,
+      language: "PREVIEW",
+      pane: targetPane,
+      dirty: false,
+      locked: false,
+      externalState: "none",
+      keepExternalOverride: false,
+      isPreview: true,
+      previewFollow: true,
+      previewTargetDocId: sourceTab ? sourceTab.docId : null,
+      previewTargetPath: sourceTab ? sourceTab.path : null,
+      previewTargetTitle: sourceTab ? sourceTab.title : null,
+      previewTargetClosed: false,
+    };
+    tabs = [...tabs, previewTab];
+    activeTabId = { ...activeTabId, [targetPane]: id };
+    activePane = targetPane;
+    await tick();
+    syncAllPaneVisibility();
+  }
+
+  function togglePreviewFollow(tabId?: string) {
+    const pTab = tabId ? tabs.find((t) => t.id === tabId && t.isPreview) : findPreviewTab();
+    if (!pTab) return;
+    const nextFollow = !pTab.previewFollow;
+    if (nextFollow) {
+      const oppMd = findOppositeActiveMarkdownTab(pTab.pane);
+      tabs = tabs.map((t) =>
+        t.id === pTab.id
+          ? {
+              ...t,
+              previewFollow: true,
+              previewTargetDocId: oppMd ? oppMd.docId : t.previewTargetDocId,
+              previewTargetPath: oppMd ? oppMd.path : t.previewTargetPath,
+              previewTargetTitle: oppMd ? oppMd.title : t.previewTargetTitle,
+              previewTargetClosed: oppMd ? false : Boolean(t.previewTargetClosed),
+            }
+          : t,
+      );
+      moveInfo = "プレビューを追従モードに切り替えました";
+    } else {
+      tabs = tabs.map((t) =>
+        t.id === pTab.id ? { ...t, previewFollow: false } : t,
+      );
+      moveInfo = pTab.previewTargetTitle
+        ? `プレビューを「${pTab.previewTargetTitle}」に固定しました`
+        : "プレビューを固定モードに切り替えました";
+    }
+  }
+
+  function getPreviewRenderState(pTab: EditorTab | null) {
+    void docRevision;
+    if (!pTab || !pTab.isPreview) {
+      return {
+        markdown: "",
+        bytes: 0,
+        targetPath: null as string | null,
+        targetTitle: null as string | null,
+        targetClosed: false,
+        editorLine: 1,
+      };
+    }
+    const targetDocId = pTab.previewTargetDocId ?? null;
+    const doc = targetDocId ? getDocument(targetDocId) : undefined;
+    if (doc) {
+      const bytes = new TextEncoder().encode(doc.content).length;
+      previewLastContentMap.set(pTab.id, { text: doc.content, bytes });
+      return {
+        markdown: doc.content,
+        bytes,
+        targetPath: doc.path,
+        targetTitle: doc.title,
+        targetClosed: Boolean(pTab.previewTargetClosed),
+        editorLine: editorLineByDocId[doc.id] ?? 1,
+      };
+    }
+    const cached = previewLastContentMap.get(pTab.id);
+    return {
+      markdown: cached ? cached.text : "",
+      bytes: cached ? cached.bytes : 0,
+      targetPath: pTab.previewTargetPath ?? null,
+      targetTitle: pTab.previewTargetTitle ?? null,
+      targetClosed: Boolean(pTab.previewTargetClosed),
+      editorLine: targetDocId ? (editorLineByDocId[targetDocId] ?? 1) : 1,
+    };
+  }
+
+  function jumpEditorToLine(pTab: EditorTab, lineNumber: number) {
+    const targetDocId = pTab.previewTargetDocId;
+    if (!targetDocId) return;
+    const editTab = tabs.find((t) => !t.isPreview && !t.isBinary && t.docId === targetDocId);
+    if (!editTab) return;
+    const cm = viewMap.get(editTab.id);
+    if (!cm) return;
+    selectTab(editTab.pane, editTab.id);
+    const clampedLine = Math.max(1, Math.min(cm.state.doc.lines, lineNumber));
+    const lineObj = cm.state.doc.line(clampedLine);
+    cm.dispatch({
+      selection: { anchor: lineObj.from },
+      effects: EditorView.scrollIntoView(lineObj.from, { y: "center" }),
+    });
+    cm.focus();
+  }
+
+  // Keep follow-mode preview tabs synced with the opposite pane's active Markdown tab.
+  $effect(() => {
+    void activeTabId.left;
+    void activeTabId.right;
+    void tabs.map((t) => `${t.id}:${t.pane}:${t.docId}:${t.title}:${t.path ?? ""}`).join("|");
+
+    let changed = false;
+    const nextTabs = tabs.map((t) => {
+      if (!t.isPreview || !t.previewFollow) return t;
+      const oppMd = findOppositeActiveMarkdownTab(t.pane);
+      if (!oppMd) {
+        // Non-Markdown tab in opposite pane: keep showing previous target!
+        return t;
+      }
+      if (
+        t.previewTargetDocId === oppMd.docId &&
+        t.previewTargetPath === oppMd.path &&
+        t.previewTargetTitle === oppMd.title &&
+        !t.previewTargetClosed
+      ) {
+        return t;
+      }
+      changed = true;
+      return {
+        ...t,
+        previewTargetDocId: oppMd.docId,
+        previewTargetPath: oppMd.path,
+        previewTargetTitle: oppMd.title,
+        previewTargetClosed: false,
+      };
+    });
+    if (changed) {
+      tabs = nextTabs;
+    }
+  });
+
   function executeCommand(command: CommandId) {
     if (command === "search.quickOpen") {
       quickOpenVisible = true;
@@ -838,6 +1045,10 @@
       void refreshWorkspace(workspaceRoot);
     } else if (command === "settings.openConfig") {
       void openConfigFile();
+    } else if (command === "preview.toggle") {
+      void openOrFocusPreview();
+    } else if (command === "preview.toggleFollow") {
+      togglePreviewFollow();
     }
   }
 
@@ -879,8 +1090,26 @@
     lastCompositionEndMap.delete(tabId);
     imeBlockedClickSet.delete(tabId);
 
+    previewLastContentMap.delete(tabId);
     const remainingInPane = tabs.filter((t) => t.pane === pane && t.id !== tabId);
-    tabs = tabs.filter((t) => t.id !== tabId);
+    let nextTabs = tabs.filter((t) => t.id !== tabId);
+
+    // If a pinned preview tab's target document was just closed (and no other view holds it),
+    // keep its last rendered content and mark it as closed (do NOT switch back to follow!).
+    if (closingTab && !closingTab.isPreview && !closingTab.isBinary) {
+      const stillOpen = nextTabs.some(
+        (t) => !t.isPreview && !t.isBinary && t.docId === closingTab.docId,
+      );
+      if (!stillOpen) {
+        nextTabs = nextTabs.map((t) => {
+          if (t.isPreview && !t.previewFollow && t.previewTargetDocId === closingTab.docId) {
+            return { ...t, previewTargetClosed: true };
+          }
+          return t;
+        });
+      }
+    }
+    tabs = nextTabs;
 
     if (activeTabId[pane] === tabId) {
       const nextActive =
@@ -925,9 +1154,29 @@
   // Always relocate EditorView across panes via the Step 0.2 save/restore wrapper.
   function moveTabToOtherPane(tabId: string) {
     const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    if (tab.isPreview || tab.isBinary) {
+      const fromPane = tab.pane;
+      const toPane: PaneId = fromPane === "left" ? "right" : "left";
+      const prevRemaining = tabs.filter((t) => t.pane === fromPane && t.id !== tabId);
+      tabs = tabs.map((t) => (t.id === tabId ? { ...t, pane: toPane } : t));
+      activeTabId = {
+        ...activeTabId,
+        [fromPane]:
+          activeTabId[fromPane] === tabId
+            ? prevRemaining.length > 0
+              ? prevRemaining[prevRemaining.length - 1].id
+              : null
+            : activeTabId[fromPane],
+        [toPane]: tabId,
+      };
+      activePane = toPane;
+      syncAllPaneVisibility();
+      return;
+    }
     const relocator = relocatorMap.get(tabId);
     const cm = viewMap.get(tabId);
-    if (!tab || !relocator || !cm) return;
+    if (!relocator || !cm) return;
 
     // Guard: Chromium/fcitx5 may fire `compositionend` between mousedown and click.
     // Block both active composition and clicks immediately following compositionend.
@@ -1008,6 +1257,12 @@
   const activeDoc = $derived(activeTab && !activeTab.isBinary ? getDocument(activeTab.docId) : undefined);
   const leftActiveTab = $derived(getActiveTab("left"));
   const rightActiveTab = $derived(getActiveTab("right"));
+  const leftPreviewState = $derived(
+    leftActiveTab?.isPreview ? getPreviewRenderState(leftActiveTab) : null,
+  );
+  const rightPreviewState = $derived(
+    rightActiveTab?.isPreview ? getPreviewRenderState(rightActiveTab) : null,
+  );
   const ctxTab = $derived(contextMenu ? tabs.find((t) => t.id === contextMenu?.tabId) : undefined);
 
   async function pollExternalChanges() {
@@ -1097,6 +1352,11 @@
         cursorTo: sel ? sel.to : 0,
         scrollTop: cm ? cm.scrollDOM.scrollTop : 0,
         isBinary: Boolean(t.isBinary),
+        isPreview: Boolean(t.isPreview),
+        previewFollow: t.isPreview ? Boolean(t.previewFollow) : true,
+        previewTargetDocId: t.isPreview ? (t.previewTargetDocId ?? null) : null,
+        previewTargetPath: t.isPreview ? (t.previewTargetPath ?? null) : null,
+        previewTargetTitle: t.isPreview ? (t.previewTargetTitle ?? null) : null,
       };
     });
 
@@ -1192,6 +1452,32 @@
         const pane: PaneId = sTab.pane === "right" ? "right" : "left";
         const bucket = pane === "left" ? restoredLeftIds : restoredRightIds;
 
+        if (sTab.isPreview) {
+          const id = `tab-${nextTabSeq++}`;
+          const follow = sTab.previewFollow !== false;
+          const pTab: EditorTab = {
+            id,
+            docId: `preview-${id}`,
+            title: "プレビュー",
+            path: null,
+            language: "PREVIEW",
+            pane,
+            dirty: false,
+            locked: false,
+            externalState: "none",
+            keepExternalOverride: false,
+            isPreview: true,
+            previewFollow: follow,
+            previewTargetDocId: sTab.previewTargetDocId ?? null,
+            previewTargetPath: sTab.previewTargetPath ?? null,
+            previewTargetTitle: sTab.previewTargetTitle ?? null,
+            previewTargetClosed: false,
+          };
+          tabs = [...tabs, pTab];
+          bucket.push(id);
+          continue;
+        }
+
         if (sTab.path) {
           try {
             const file = await bridge.readFile(sTab.path);
@@ -1260,6 +1546,14 @@
           "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
         );
       } else {
+        // Mark pinned preview tabs whose target doc wasn't restored as closed (D21)
+        tabs = tabs.map((t) => {
+          if (!t.isPreview || t.previewFollow || !t.previewTargetDocId) return t;
+          const exists = tabs.some(
+            (other) => !other.isPreview && !other.isBinary && other.docId === t.previewTargetDocId,
+          );
+          return exists ? t : { ...t, previewTargetClosed: true };
+        });
         const nextLeftActive =
           session.activeLeftIndex !== null && restoredLeftIds[session.activeLeftIndex]
             ? restoredLeftIds[session.activeLeftIndex]
@@ -1308,7 +1602,7 @@
     void activePane;
     void leftRatio;
     void workspaceRoot;
-    void tabs.map((t) => `${t.id}:${t.pane}:${t.locked}:${t.path ?? ""}`).join("|");
+    void tabs.map((t) => `${t.id}:${t.pane}:${t.locked}:${t.path ?? ""}:${t.isPreview ? 1 : 0}:${t.previewFollow ? 1 : 0}:${t.previewTargetDocId ?? ""}`).join("|");
     scheduleSaveSession();
   });
 
@@ -1379,9 +1673,25 @@
       void persistSessionNow();
     }, 5000);
 
+    // [Step 1.6 / D37] Pre-warm KaTeX and Mermaid during startup idle time.
+    const scheduleWarmUp = () => {
+      void warmUpPreviewLibraries().then((ms) => {
+        console.log(`[perf:preview-warmup] ${ms.toFixed(1)}ms`);
+      });
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+    };
+    const idleTimer = w.requestIdleCallback
+      ? w.requestIdleCallback(scheduleWarmUp, { timeout: 2000 })
+      : window.setTimeout(scheduleWarmUp, 800);
+
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
       unsubscribeQuit?.();
+      const cw = window as Window & { cancelIdleCallback?: (id: number) => void };
+      if (cw.cancelIdleCallback) cw.cancelIdleCallback(idleTimer);
+      else window.clearTimeout(idleTimer);
       if (transientBannerTimer !== null) window.clearTimeout(transientBannerTimer);
       if (sessionSaveTimer !== null) window.clearTimeout(sessionSaveTimer);
       if (watchTimer !== null) window.clearInterval(watchTimer);
@@ -1509,10 +1819,22 @@
                 <button
                   class="tab-title"
                   onclick={() => selectTab("left", tab.id)}
-                  title={tab.path ?? tab.title}
+                  title={tab.isPreview ? (tab.previewTargetPath ?? tab.previewTargetTitle ?? tab.title) : (tab.path ?? tab.title)}
                 >
-                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{tab.title}
+                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}プレビュー{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
                 </button>
+                {#if tab.isPreview}
+                  <button
+                    class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
+                    onclick={() => togglePreviewFollow(tab.id)}
+                    title="追従 / 固定を切り替え"
+                  >
+                    {tab.previewFollow ? "追従" : "固定"}
+                  </button>
+                  {#if tab.previewTargetClosed}
+                    <span class="badge badge-deleted">固定先が閉じられた</span>
+                  {/if}
+                {/if}
                 {#if tab.externalState === "modified"}
                   <span class="badge badge-modified">外部変更</span>
                 {:else if tab.externalState === "deleted"}
@@ -1573,6 +1895,21 @@
             <div class="empty-pane">
               <button onclick={() => void handleOpenFile("left")}>ファイルを開く…</button>
             </div>
+          {:else if leftActiveTab?.isPreview && leftPreviewState}
+            <MarkdownPreviewPane
+              markdown={leftPreviewState.markdown}
+              targetPath={leftPreviewState.targetPath}
+              targetTitle={leftPreviewState.targetTitle}
+              targetClosed={leftPreviewState.targetClosed}
+              follow={Boolean(leftActiveTab.previewFollow)}
+              bytes={leftPreviewState.bytes}
+              editorLine={leftPreviewState.editorLine}
+              {workspaceRoot}
+              {connected}
+              onToggleFollow={() => togglePreviewFollow(leftActiveTab.id)}
+              onOpenRelativeLink={(absPath) => void openFileByPath(absPath, "right")}
+              onJumpToLine={(line) => jumpEditorToLine(leftActiveTab, line)}
+            />
           {:else if leftActiveTab?.isBinary}
             <div class="binary-pane">
               <p>バイナリファイルのためエディタでは開きません（D19）</p>
@@ -1626,10 +1963,22 @@
                 <button
                   class="tab-title"
                   onclick={() => selectTab("right", tab.id)}
-                  title={tab.path ?? tab.title}
+                  title={tab.isPreview ? (tab.previewTargetPath ?? tab.previewTargetTitle ?? tab.title) : (tab.path ?? tab.title)}
                 >
-                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{tab.title}
+                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}プレビュー{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
                 </button>
+                {#if tab.isPreview}
+                  <button
+                    class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
+                    onclick={() => togglePreviewFollow(tab.id)}
+                    title="追従 / 固定を切り替え"
+                  >
+                    {tab.previewFollow ? "追従" : "固定"}
+                  </button>
+                  {#if tab.previewTargetClosed}
+                    <span class="badge badge-deleted">固定先が閉じられた</span>
+                  {/if}
+                {/if}
                 {#if tab.externalState === "modified"}
                   <span class="badge badge-modified">外部変更</span>
                 {:else if tab.externalState === "deleted"}
@@ -1690,6 +2039,21 @@
             <div class="empty-pane">
               <button onclick={() => void handleOpenFile("right")}>ファイルを開く…</button>
             </div>
+          {:else if rightActiveTab?.isPreview && rightPreviewState}
+            <MarkdownPreviewPane
+              markdown={rightPreviewState.markdown}
+              targetPath={rightPreviewState.targetPath}
+              targetTitle={rightPreviewState.targetTitle}
+              targetClosed={rightPreviewState.targetClosed}
+              follow={Boolean(rightActiveTab.previewFollow)}
+              bytes={rightPreviewState.bytes}
+              editorLine={rightPreviewState.editorLine}
+              {workspaceRoot}
+              {connected}
+              onToggleFollow={() => togglePreviewFollow(rightActiveTab.id)}
+              onOpenRelativeLink={(absPath) => void openFileByPath(absPath, "left")}
+              onJumpToLine={(line) => jumpEditorToLine(rightActiveTab, line)}
+            />
           {:else if rightActiveTab?.isBinary}
             <div class="binary-pane">
               <p>バイナリファイルのためエディタでは開きません（D19）</p>
@@ -1764,7 +2128,16 @@
         <span class="error-text">{errorMessage}</span>
       {/if}
     </div>
-    <button class="harness-toggle" onclick={onOpenHarness}>計測ハーネス</button>
+    <div class="status-right">
+      <button
+        class="harness-toggle"
+        onclick={() => executeCommand("preview.toggle")}
+        title="プレビューを開く / フォーカス (Ctrl+Shift+V / Cmd+Shift+V)"
+      >
+        プレビュー
+      </button>
+      <button class="harness-toggle" onclick={onOpenHarness}>計測ハーネス</button>
+    </div>
   </footer>
 </div>
 
@@ -2074,6 +2447,24 @@
     color: var(--df-status-error);
   }
 
+  .badge-follow {
+    background: var(--df-accent-soft) !important;
+    color: var(--df-color-accent) !important;
+    border: 1px solid var(--df-color-accent) !important;
+    cursor: pointer;
+    font-size: 10px !important;
+    padding: 0 5px !important;
+  }
+
+  .badge-pinned {
+    background: var(--df-warning-soft) !important;
+    color: var(--df-status-warning) !important;
+    border: 1px solid var(--df-status-warning) !important;
+    cursor: pointer;
+    font-size: 10px !important;
+    padding: 0 5px !important;
+  }
+
   .external-banner {
     display: flex;
     align-items: center;
@@ -2171,6 +2562,13 @@
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
+  }
+
+  .status-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .status-bar.disconnected {

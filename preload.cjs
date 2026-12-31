@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld("dosfolio", {
   },
   notifyQuitReady: () => ipcRenderer.send("app:quit-ready"),
   openExternalPath: (filePath) => ipcRenderer.invoke("shell:open-external-path", filePath),
+  openExternalUrl: (rawUrl) => ipcRenderer.invoke("shell:open-external-url", rawUrl),
+  readLocalImage: (params) => ipcRenderer.invoke("sidecar:read-local-image", params),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {
     const listener = (_event, status) => callback(status);

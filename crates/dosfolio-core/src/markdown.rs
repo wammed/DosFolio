@@ -104,4 +104,22 @@ Here is a footnote[^1].
         );
         assert!(html.contains("<strong>Bold</strong>"));
     }
+
+    #[test]
+    fn preserves_relative_links_and_images() {
+        let md = "[doc](./other.md) and ![pic](./img/a.png) and [ext](https://example.com)";
+        let html = render_markdown(md);
+        assert!(
+            html.contains("href=\"./other.md\""),
+            "missing relative href: {html}"
+        );
+        assert!(
+            html.contains("src=\"./img/a.png\""),
+            "missing relative img src: {html}"
+        );
+        assert!(
+            html.contains("href=\"https://example.com\""),
+            "missing https href: {html}"
+        );
+    }
 }

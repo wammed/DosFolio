@@ -683,6 +683,119 @@ pub fn remove_recovery_buffer(doc_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalImageResult {
+    pub data_url: String,
+    pub mime: &'static str,
+    pub bytes: u64,
+    pub resolved_path: String,
+}
+
+const LOCAL_IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
+
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Reads a local image only if its canonical path resides within the workspace root
+/// or the active document's parent directory (D28 / §10 path-escape protection).
+pub fn read_local_image(
+    raw_path: &Path,
+    doc_path: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> Result<LocalImageResult, String> {
+    let candidate = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else if let Some(dp) = doc_path
+        && let Some(parent) = dp.parent()
+    {
+        parent.join(raw_path)
+    } else if let Some(ws) = workspace_root {
+        ws.join(raw_path)
+    } else {
+        return Err("outside_allowed_dir: no base directory available".to_string());
+    };
+
+    let resolved =
+        fs::canonicalize(&candidate).map_err(|e| format!("Image not found or unreadable: {e}"))?;
+
+    let mut allowed = false;
+    if let Some(ws) = workspace_root
+        && let Ok(canon_ws) = fs::canonicalize(ws)
+        && resolved.starts_with(&canon_ws)
+    {
+        allowed = true;
+    }
+    if !allowed
+        && let Some(dp) = doc_path
+        && let Some(parent) = dp.parent()
+        && let Ok(canon_dir) = fs::canonicalize(parent)
+        && resolved.starts_with(&canon_dir)
+    {
+        allowed = true;
+    }
+    if !allowed {
+        return Err(
+            "outside_allowed_dir: image path is outside workspace and document directory"
+                .to_string(),
+        );
+    }
+
+    let mime = image_mime_for_path(&resolved)
+        .ok_or_else(|| "Unsupported image file extension".to_string())?;
+    let meta = fs::metadata(&resolved).map_err(|e| format!("Failed to stat image: {e}"))?;
+    if !meta.is_file() {
+        return Err("Image target is not a regular file".to_string());
+    }
+    if meta.len() > LOCAL_IMAGE_MAX_BYTES {
+        return Err("Image exceeds 10 MB limit".to_string());
+    }
+    let bytes = fs::read(&resolved).map_err(|e| format!("Failed to read image: {e}"))?;
+    let encoded = base64_encode(&bytes);
+    Ok(LocalImageResult {
+        data_url: format!("data:{mime};base64,{encoded}"),
+        mime,
+        bytes: bytes.len() as u64,
+        resolved_path: resolved.to_string_lossy().into_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -785,6 +898,45 @@ mod tests {
         assert_eq!(res.kind, "binary");
         assert!(res.content.is_empty());
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn read_local_image_allows_doc_dir_and_blocks_escape() {
+        let base = unique_temp_path("img_test");
+        let ws = base.join("ws");
+        let sub = ws.join("docs");
+        let outside = base.join("outside");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let png_bytes = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        fs::write(sub.join("ok.png"), png_bytes).unwrap();
+        fs::write(outside.join("secret.png"), png_bytes).unwrap();
+        let doc = sub.join("note.md");
+        fs::write(&doc, "# hi").unwrap();
+
+        let ok = read_local_image(Path::new("ok.png"), Some(&doc), Some(&ws)).unwrap();
+        assert_eq!(ok.mime, "image/png");
+        assert!(ok.data_url.starts_with("data:image/png;base64,"));
+
+        let err = read_local_image(Path::new("../../outside/secret.png"), Some(&doc), Some(&ws))
+            .unwrap_err();
+        assert!(err.contains("outside_allowed_dir"), "unexpected err: {err}");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sym = sub.join("escape_link.png");
+            symlink(outside.join("secret.png"), &sym).unwrap();
+            let sym_err =
+                read_local_image(Path::new("escape_link.png"), Some(&doc), Some(&ws)).unwrap_err();
+            assert!(
+                sym_err.contains("outside_allowed_dir"),
+                "symlink escape should be blocked: {sym_err}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

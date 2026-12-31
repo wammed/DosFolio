@@ -41,6 +41,20 @@ pub struct SessionTab {
     pub scroll_top: f64,
     #[serde(default)]
     pub is_binary: bool,
+    #[serde(default)]
+    pub is_preview: bool,
+    #[serde(default = "default_true")]
+    pub preview_follow: bool,
+    #[serde(default)]
+    pub preview_target_doc_id: Option<String>,
+    #[serde(default)]
+    pub preview_target_path: Option<String>,
+    #[serde(default)]
+    pub preview_target_title: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -195,6 +209,11 @@ mod tests {
                 cursor_to: 8,
                 scroll_top: 120.5,
                 is_binary: false,
+                is_preview: false,
+                preview_follow: true,
+                preview_target_doc_id: None,
+                preview_target_path: None,
+                preview_target_title: None,
             }],
         };
 

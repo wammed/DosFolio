@@ -6,7 +6,9 @@ export type CommandId =
   | "search.quickOpen"
   | "file.open"
   | "file.save"
-  | "settings.openConfig";
+  | "settings.openConfig"
+  | "preview.toggle"
+  | "preview.toggleFollow";
 
 function normalizeKey(key: string): string {
   const k = key.toLowerCase();
@@ -60,6 +62,10 @@ export function matchCommandFromKeyEvent(
   }
 
   const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (mod && event.shiftKey && !event.altKey) {
+    if (event.key.toLowerCase() === "v") return "preview.toggle";
+    return null;
+  }
   if (!mod || event.altKey || event.shiftKey) return null;
 
   const key = event.key.toLowerCase();

@@ -5,6 +5,7 @@ import mermaid from "mermaid";
 
 let mermaidInitialized = false;
 let mermaidSeq = 0;
+let previewWarmUpPromise: Promise<number> | null = null;
 
 function ensureMermaid() {
   if (mermaidInitialized) return;
@@ -14,6 +15,30 @@ function ensureMermaid() {
     theme: "default",
   });
   mermaidInitialized = true;
+}
+
+/**
+ * Initializes KaTeX and Mermaid ahead of the first preview open (D37).
+ * Resolves to the elapsed warm-up duration in milliseconds.
+ */
+export function warmUpPreviewLibraries(): Promise<number> {
+  if (previewWarmUpPromise) return previewWarmUpPromise;
+  previewWarmUpPromise = (async () => {
+    const t0 = performance.now();
+    ensureMermaid();
+    try {
+      katex.renderToString("x", { displayMode: false, throwOnError: false, strict: false });
+    } catch {
+      // Ignore warm-up failure; real render reports errors.
+    }
+    try {
+      await mermaid.parse("graph LR\n  A-->B");
+    } catch {
+      // Ignore parse warm-up failure.
+    }
+    return performance.now() - t0;
+  })();
+  return previewWarmUpPromise;
 }
 
 export interface DistStats {

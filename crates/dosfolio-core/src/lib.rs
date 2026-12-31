@@ -220,6 +220,40 @@ where
                 },
             }
         }
+        "read_local_image" => {
+            let Some(path_str) = req.params.get("path").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `path`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let doc_path = req
+                .params
+                .get("docPath")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let ws_root = req
+                .params
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            match fs_io::read_local_image(Path::new(path_str), doc_path, ws_root) {
+                Ok(result) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!(result))),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
         "render_markdown" => {
             let Some(text) = req.params.get("markdown").and_then(Value::as_str) else {
                 return HandleOutcome {

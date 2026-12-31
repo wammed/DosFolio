@@ -123,6 +123,11 @@ interface SessionTabData {
   cursorTo: number;
   scrollTop: number;
   isBinary: boolean;
+  isPreview?: boolean;
+  previewFollow?: boolean;
+  previewTargetDocId?: string | null;
+  previewTargetPath?: string | null;
+  previewTargetTitle?: string | null;
 }
 
 interface SessionData {
@@ -223,6 +228,13 @@ interface LoadSettingsResult {
   watchFingerprint: string;
 }
 
+interface LocalImageResult {
+  dataUrl: string;
+  mime: string;
+  bytes: number;
+  resolvedPath: string;
+}
+
 interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
@@ -262,6 +274,12 @@ interface DosFolioBridge {
   onPrepareQuit?: (callback: () => void) => () => void;
   notifyQuitReady?: () => void;
   openExternalPath: (filePath: string) => Promise<string>;
+  openExternalUrl: (rawUrl: string) => Promise<void>;
+  readLocalImage: (params: {
+    path: string;
+    docPath?: string | null;
+    workspaceRoot?: string | null;
+  }) => Promise<LocalImageResult>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;

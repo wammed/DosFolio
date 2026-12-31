@@ -1,0 +1,592 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { PreviewRenderer } from "../spike/preview";
+  import {
+    findPreviewBlockForLine,
+    isRemoteUrl,
+    parseSourcepos,
+    resolveRelativeLinkPath,
+  } from "../lib/previewUtils";
+
+  const AUTO_UPDATE_LIMIT_BYTES = 1024 * 1024; // 1 MB (D19 / D37)
+  const DEBOUNCE_MS = 100; // D37
+
+  interface Props {
+    markdown: string;
+    targetPath: string | null;
+    targetTitle: string | null;
+    targetClosed: boolean;
+    follow: boolean;
+    bytes: number;
+    editorLine: number;
+    workspaceRoot: string | null;
+    connected: boolean;
+    onToggleFollow: () => void;
+    onOpenRelativeLink: (absPath: string) => void;
+    onJumpToLine: (line: number) => void;
+  }
+
+  let {
+    markdown,
+    targetPath,
+    targetTitle,
+    targetClosed,
+    follow,
+    bytes,
+    editorLine,
+    workspaceRoot,
+    connected,
+    onToggleFollow,
+    onOpenRelativeLink,
+    onJumpToLine,
+  }: Props = $props();
+
+  let scrollEl: HTMLElement | undefined = $state();
+  let contentEl: HTMLElement | undefined = $state();
+  let renderer: PreviewRenderer | null = null;
+  let debounceTimer: number | null = null;
+  let renderSeq = 0;
+  let lastSyncedEl: Element | null = null;
+  let lastRenderedTargetKey = "";
+  let lastRenderedMarkdown: string | null = null;
+
+  let renderError = $state<string | null>(null);
+  let lastRenderInfo = $state<string | null>(null);
+  let rendering = $state(false);
+  let needsManualRefresh = $state(false);
+
+  const overAutoLimit = $derived(bytes > AUTO_UPDATE_LIMIT_BYTES);
+
+  async function processImages(container: HTMLElement, docPath: string | null) {
+    const imgs = Array.from(container.querySelectorAll("img"));
+    const bridge = window.dosfolio;
+    for (const img of imgs) {
+      if (img.hasAttribute("data-df-img-done")) continue;
+      const rawSrc = (img.getAttribute("src") ?? "").trim();
+      if (!rawSrc) continue;
+
+      if (rawSrc.startsWith("data:")) {
+        img.setAttribute("data-df-img-done", "data");
+        continue;
+      }
+
+      if (isRemoteUrl(rawSrc)) {
+        // Chunk 1: remote images are always blocked and shown as placeholder (D28 chunk 2).
+        const placeholder = document.createElement("span");
+        placeholder.className = "df-img-placeholder";
+        placeholder.setAttribute("data-blocked-src", rawSrc);
+        placeholder.textContent = `[リモート画像（未許可）: ${rawSrc}]`;
+        img.replaceWith(placeholder);
+        continue;
+      }
+
+      if (!bridge) {
+        img.setAttribute("data-df-img-done", "skip");
+        continue;
+      }
+
+      let localPath = rawSrc;
+      if (rawSrc.startsWith("file://")) {
+        try {
+          localPath = decodeURIComponent(new URL(rawSrc).pathname);
+        } catch {
+          localPath = rawSrc.slice("file://".length);
+        }
+      } else {
+        try {
+          localPath = decodeURIComponent(rawSrc);
+        } catch {
+          localPath = rawSrc;
+        }
+      }
+
+      try {
+        const res = await bridge.readLocalImage({
+          path: localPath,
+          docPath,
+          workspaceRoot,
+        });
+        img.setAttribute("src", res.dataUrl);
+        img.setAttribute("data-df-img-done", "local");
+      } catch (err) {
+        const placeholder = document.createElement("span");
+        placeholder.className = "df-img-placeholder";
+        const msg = (err as Error).message;
+        placeholder.textContent = msg.includes("outside_allowed_dir")
+          ? `[ローカル画像（範囲外のため未許可）: ${rawSrc}]`
+          : `[画像を読めません: ${rawSrc}]`;
+        img.replaceWith(placeholder);
+      }
+    }
+  }
+
+  function applyScrollSync(line: number) {
+    if (!contentEl) return;
+    if (lastSyncedEl) {
+      lastSyncedEl.classList.remove("df-sync-active");
+      lastSyncedEl = null;
+    }
+    const target = findPreviewBlockForLine(contentEl, line);
+    if (!target) return;
+    target.classList.add("df-sync-active");
+    lastSyncedEl = target;
+    target.scrollIntoView({ block: "nearest", behavior: "auto" });
+  }
+
+  async function renderNow(md: string, docPath: string | null, forceClear = false) {
+    const bridge = window.dosfolio;
+    if (!bridge || !connected || !contentEl) return;
+    if (!renderer) {
+      renderer = new PreviewRenderer(contentEl);
+    }
+    const seq = ++renderSeq;
+    rendering = true;
+    renderError = null;
+    const t0 = performance.now();
+    try {
+      if (forceClear) {
+        renderer.clear();
+      }
+      const res = await bridge.renderMarkdown(md);
+      if (seq !== renderSeq || !contentEl || !renderer) return;
+      await renderer.apply(res.html);
+      if (seq !== renderSeq || !contentEl) return;
+      await processImages(contentEl, docPath);
+      lastRenderedMarkdown = md;
+      needsManualRefresh = false;
+      const totalMs = performance.now() - t0;
+      lastRenderInfo = `${totalMs.toFixed(0)}ms (comrak ${res.convertMs.toFixed(1)}ms)`;
+      applyScrollSync(editorLine);
+    } catch (err) {
+      if (seq === renderSeq) {
+        renderError = (err as Error).message;
+      }
+    } finally {
+      if (seq === renderSeq) {
+        rendering = false;
+      }
+    }
+  }
+
+  function scheduleRender(md: string, docPath: string | null, targetKey: string) {
+    if (debounceTimer !== null) {
+      window.clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    const switchedTarget = targetKey !== lastRenderedTargetKey;
+    if (switchedTarget) {
+      lastRenderedTargetKey = targetKey;
+    }
+    if (overAutoLimit && !switchedTarget) {
+      needsManualRefresh = md !== lastRenderedMarkdown;
+      return;
+    }
+    debounceTimer = window.setTimeout(() => {
+      debounceTimer = null;
+      void renderNow(md, docPath, switchedTarget);
+    }, DEBOUNCE_MS);
+  }
+
+  // Trigger render when markdown or target changes (preserve last content when fixed target closed).
+  $effect(() => {
+    const md = markdown;
+    const docPath = targetPath;
+    const title = targetTitle ?? "";
+    const closed = targetClosed;
+    const isConnected = connected;
+    if (!isConnected || !contentEl) return;
+    if (closed) {
+      // Keep last rendered content intact when fixed target closes.
+      return;
+    }
+    if (!docPath && !title && md.length === 0) {
+      return;
+    }
+    const key = `${docPath ?? ""}|${title}`;
+    if (md === lastRenderedMarkdown && key === lastRenderedTargetKey) {
+      return;
+    }
+    scheduleRender(md, docPath, key);
+  });
+
+  // React to editor cursor / scroll line changes (D11 edit -> preview sync).
+  $effect(() => {
+    const line = editorLine;
+    if (!targetClosed) {
+      applyScrollSync(line);
+    }
+  });
+
+  function handleContainerClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+
+    // Handle links first (unless Alt+Click jumping to source line)
+    const link = target.closest("a") as HTMLAnchorElement | null;
+    if (link && !event.altKey) {
+      const rawHref = (link.getAttribute("href") ?? "").trim();
+      if (!rawHref) return;
+      event.preventDefault();
+      if (rawHref.startsWith("#")) {
+        const id = rawHref.slice(1);
+        const dest = contentEl?.querySelector(`[id="${CSS.escape(id)}"]`);
+        dest?.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      if (/^https?:\/\//i.test(rawHref)) {
+        void window.dosfolio?.openExternalUrl(rawHref);
+        return;
+      }
+      if (targetPath) {
+        onOpenRelativeLink(resolveRelativeLinkPath(targetPath, rawHref));
+      }
+      return;
+    }
+
+    // Reverse sync: Alt+Click jumps editor to matching source line (D11)
+    if (event.altKey) {
+      const block = target.closest("[data-sourcepos]");
+      const range = parseSourcepos(block?.getAttribute("data-sourcepos") ?? null);
+      if (range) {
+        event.preventDefault();
+        onJumpToLine(range.startLine);
+      }
+    }
+  }
+
+  function handleContainerDblClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    const block = target.closest("[data-sourcepos]");
+    const range = parseSourcepos(block?.getAttribute("data-sourcepos") ?? null);
+    if (range) {
+      event.preventDefault();
+      onJumpToLine(range.startLine);
+    }
+  }
+
+  onMount(() => {
+    if (contentEl) {
+      renderer = new PreviewRenderer(contentEl);
+    }
+    return () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      renderer = null;
+    };
+  });
+</script>
+
+<div class="preview-shell">
+  <div class="preview-toolbar">
+    <div class="preview-meta">
+      <button
+        class={["mode-badge", follow ? "follow" : "pinned"]}
+        onclick={onToggleFollow}
+        title="追従 / 固定を切り替え"
+      >
+        {follow ? "追従" : "固定"}
+      </button>
+      {#if targetTitle}
+        <span class="target-name" title={targetPath ?? targetTitle}>
+          {targetTitle}
+        </span>
+      {:else}
+        <span class="target-name muted">Markdown タブ未選択</span>
+      {/if}
+      {#if targetClosed}
+        <span class="closed-badge">固定先が閉じられた</span>
+      {/if}
+      {#if overAutoLimit}
+        <span class="limit-badge">1MB超: 自動更新停止</span>
+      {/if}
+    </div>
+    <div class="preview-actions">
+      {#if lastRenderInfo}
+        <span class="render-stat">{rendering ? "描画中..." : lastRenderInfo}</span>
+      {/if}
+      {#if overAutoLimit || needsManualRefresh}
+        <button
+          class="refresh-btn"
+          onclick={() => void renderNow(markdown, targetPath, false)}
+          disabled={targetClosed || rendering}
+        >
+          手動更新
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if renderError}
+    <div class="preview-error-banner" role="alert">
+      プレビュー描画エラー: {renderError}
+    </div>
+  {/if}
+
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="preview-scroll"
+    bind:this={scrollEl}
+    onclick={handleContainerClick}
+    ondblclick={handleContainerDblClick}
+  >
+    <div class="preview-body" bind:this={contentEl}></div>
+    {#if !targetTitle && !targetClosed}
+      <div class="preview-empty">
+        反対ペインで Markdown ファイルを開くとここにプレビューが表示されます。
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .preview-shell {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--df-color-background);
+    color: var(--df-color-main_text);
+  }
+
+  .preview-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px;
+    font-size: 11px;
+    background: var(--df-color-surface);
+    border-bottom: 1px solid var(--df-color-border);
+    flex-shrink: 0;
+  }
+
+  .preview-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mode-badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 3px;
+    cursor: pointer;
+    border: 1px solid var(--df-color-border);
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+  }
+
+  .mode-badge.follow {
+    border-color: var(--df-color-accent);
+    color: var(--df-color-accent);
+    background: var(--df-accent-soft);
+  }
+
+  .mode-badge.pinned {
+    border-color: var(--df-status-warning);
+    color: var(--df-status-warning);
+    background: var(--df-warning-soft);
+  }
+
+  .target-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--df-color-main_text);
+  }
+
+  .target-name.muted {
+    color: var(--df-color-sub_text_2);
+  }
+
+  .closed-badge,
+  .limit-badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--df-warning-soft);
+    color: var(--df-status-warning);
+    white-space: nowrap;
+  }
+
+  .render-stat {
+    color: var(--df-color-sub_text_2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+  }
+
+  .refresh-btn {
+    font-size: 10px;
+    padding: 2px 8px;
+    cursor: pointer;
+    background: var(--df-color-accent);
+    color: var(--df-color-accent_text);
+    border: 0;
+    border-radius: 3px;
+  }
+
+  .refresh-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .preview-error-banner {
+    padding: 6px 12px;
+    font-size: 12px;
+    background: var(--df-error-soft);
+    color: var(--df-status-error);
+    border-bottom: 1px solid var(--df-status-error);
+  }
+
+  .preview-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 16px 24px;
+    line-height: 1.65;
+    font-size: 14px;
+  }
+
+  .preview-empty {
+    color: var(--df-color-sub_text_2);
+    font-size: 13px;
+    padding: 24px 0;
+  }
+
+  .preview-body :global(h1),
+  .preview-body :global(h2),
+  .preview-body :global(h3),
+  .preview-body :global(h4) {
+    color: var(--df-color-main_text);
+    border-bottom: 1px solid var(--df-border-subtle);
+    padding-bottom: 0.25em;
+    margin-top: 1.2em;
+  }
+
+  .preview-body :global(a) {
+    color: var(--df-color-link);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .preview-body :global(blockquote) {
+    margin: 0.8em 0;
+    padding: 0.2em 1em;
+    border-left: 3px solid var(--df-color-border);
+    color: var(--df-color-sub_text);
+  }
+
+  .preview-body :global(code) {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--df-color-surface);
+    padding: 0.12em 0.35em;
+    border-radius: 3px;
+    font-size: 0.92em;
+  }
+
+  .preview-body :global(pre) {
+    padding: 10px 14px;
+    overflow-x: auto;
+    background: var(--df-color-surface);
+    border: 1px solid var(--df-color-border);
+    border-radius: 5px;
+  }
+
+  .preview-body :global(pre code) {
+    background: transparent;
+    padding: 0;
+  }
+
+  .preview-body :global(table) {
+    border-collapse: collapse;
+    margin: 10px 0;
+  }
+
+  .preview-body :global(th),
+  .preview-body :global(td) {
+    border: 1px solid var(--df-color-border);
+    padding: 5px 10px;
+  }
+
+  .preview-body :global(th) {
+    background: var(--df-color-surface);
+  }
+
+  .preview-body :global(.markdown-alert) {
+    padding: 8px 12px;
+    margin: 10px 0;
+    border-left: 4px solid var(--df-status-info);
+    background: var(--df-accent-soft);
+    border-radius: 0 4px 4px 0;
+  }
+
+  .preview-body :global(.markdown-alert-tip) {
+    border-left-color: var(--df-status-success);
+    background: var(--df-success-soft);
+  }
+
+  .preview-body :global(.markdown-alert-warning),
+  .preview-body :global(.markdown-alert-important) {
+    border-left-color: var(--df-status-warning);
+    background: var(--df-warning-soft);
+  }
+
+  .preview-body :global(.markdown-alert-caution) {
+    border-left-color: var(--df-status-error);
+    background: var(--df-error-soft);
+  }
+
+  .preview-body :global(.mermaid-block) {
+    margin: 12px 0;
+    padding: 12px;
+    overflow-x: auto;
+    background: #ffffff;
+    color: #181b22;
+    border: 1px solid var(--df-color-border);
+    border-radius: 6px;
+  }
+
+  .preview-body :global(.mermaid-error) {
+    border: 1px solid var(--df-status-error);
+    color: var(--df-status-error);
+    background: var(--df-error-soft);
+    white-space: pre-wrap;
+    padding: 8px 12px;
+    border-radius: 4px;
+  }
+
+  .preview-body :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .preview-body :global(.df-img-placeholder) {
+    display: inline-block;
+    padding: 4px 8px;
+    margin: 2px 0;
+    font-size: 12px;
+    color: var(--df-color-sub_text);
+    background: var(--df-color-surface);
+    border: 1px dashed var(--df-color-border);
+    border-radius: 4px;
+  }
+
+  .preview-body :global(.df-sync-active) {
+    box-shadow: inset 3px 0 0 var(--df-color-accent);
+    padding-left: 8px;
+    margin-left: -11px;
+    transition: box-shadow 120ms ease;
+  }
+</style>

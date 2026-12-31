@@ -556,6 +556,33 @@ ipcMain.handle("shell:open-external-path", async (_event, filePath) => {
   return shell.openPath(filePath);
 });
 
+ipcMain.handle("shell:open-external-url", async (_event, rawUrl) => {
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+    throw new Error("rawUrl must be a non-empty string");
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("Invalid URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Disallowed external URL scheme: ${parsed.protocol}`);
+  }
+  return shell.openExternal(parsed.toString());
+});
+
+ipcMain.handle("sidecar:read-local-image", async (_event, params) => {
+  if (!params || typeof params.path !== "string" || params.path.length === 0) {
+    throw new Error("path must be a non-empty string");
+  }
+  return rpcCall("read_local_image", {
+    path: params.path,
+    docPath: params.docPath ?? null,
+    workspaceRoot: params.workspaceRoot ?? null,
+  });
+});
+
 ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {
   if (typeof markdown !== "string") {
     throw new Error("markdown must be a string");
