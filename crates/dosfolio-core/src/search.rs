@@ -19,6 +19,14 @@ pub struct FileEntry {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirEntryInfo {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct FuzzyHit {
     pub path: String,
     pub score: i32,
@@ -217,6 +225,32 @@ impl SearchState {
     }
 }
 
+pub fn list_dir(dir: &Path) -> std::io::Result<Vec<DirEntryInfo>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = file_type.is_dir();
+        if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        entries.push(DirEntryInfo {
+            name,
+            path: path.to_string_lossy().into_owned(),
+            is_dir,
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
+}
+
 fn walk_dir(
     root: &Path,
     dir: &Path,
@@ -351,6 +385,19 @@ mod tests {
         assert_eq!(found[0].line, 2);
         assert!(summary.first_match_ms.is_some());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_directory_entries_sorted_dirs_first() {
+        let dir = make_temp_dir("listdir");
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        let entries = list_dir(&dir).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[0].name, "docs");
+        assert!(!entries[1].is_dir);
+        assert!(!entries.iter().any(|e| e.name == ".git"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -2,6 +2,9 @@
   import { flushSync, onMount, tick } from "svelte";
   import { basicSetup, EditorView } from "codemirror";
   import { createEditorRelocator } from "../spike/relocate";
+  import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
+  import FileTreeNode from "./FileTreeNode.svelte";
+  import QuickOpenModal from "./QuickOpenModal.svelte";
 
   interface Props {
     connected: boolean;
@@ -37,6 +40,15 @@
   let errorMessage = $state<string | null>(null);
   let moveInfo = $state<string | null>(null);
   let dragging = $state(false);
+
+  // [Step 1.2] Workspace, file tree, and fuzzy quick-open state
+  let workspaceRoot = $state<string | null>(null);
+  let rootEntries = $state<DirEntryInfo[]>([]);
+  let refreshToken = $state(0);
+  let indexing = $state(false);
+  let indexedCount = $state(0);
+  let lastScanMs = $state<number | null>(null);
+  let quickOpenVisible = $state(false);
 
   let nextTabSeq = 1;
   const viewMap = new Map<string, EditorView>();
@@ -164,6 +176,21 @@
     updateCursorFromView(cm);
   }
 
+  async function openFileByPath(filePath: string, pane: PaneId = activePane) {
+    errorMessage = null;
+    const bridge = window.dosfolio;
+    if (!bridge) {
+      errorMessage = "preload 未接続";
+      return;
+    }
+    try {
+      const result = await bridge.readFile(filePath);
+      await openNewTab(pane, baseName(result.path), result.path, result.content);
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+  }
+
   async function handleOpenFile(pane: PaneId = activePane) {
     errorMessage = null;
     const bridge = window.dosfolio;
@@ -174,11 +201,76 @@
     try {
       const selected = await bridge.openFileDialog();
       if (!selected) return;
-      const result = await bridge.readFile(selected);
-      await openNewTab(pane, baseName(result.path), result.path, result.content);
+      await openFileByPath(selected, pane);
     } catch (err) {
       errorMessage = (err as Error).message;
     }
+  }
+
+  async function refreshWorkspace(root: string) {
+    const bridge = window.dosfolio;
+    if (!bridge) return;
+    errorMessage = null;
+    refreshToken += 1;
+    try {
+      const res = await bridge.listDir(root);
+      rootEntries = res.entries;
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+    // Build/refresh fuzzy index asynchronously so large trees never block UI.
+    indexing = true;
+    try {
+      const idx = await bridge.searchIndex(root);
+      if (workspaceRoot === root) {
+        indexedCount = idx.fileCount;
+        lastScanMs = idx.scanMs;
+      }
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    } finally {
+      if (workspaceRoot === root) {
+        indexing = false;
+      }
+    }
+  }
+
+  async function handleOpenFolder() {
+    errorMessage = null;
+    const bridge = window.dosfolio;
+    if (!bridge) {
+      errorMessage = "preload 未接続";
+      return;
+    }
+    try {
+      const selected = await bridge.openFolderDialog();
+      if (!selected) return;
+      workspaceRoot = selected;
+      indexedCount = 0;
+      lastScanMs = null;
+      await refreshWorkspace(selected);
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+  }
+
+  function executeCommand(command: CommandId) {
+    if (command === "search.quickOpen") {
+      quickOpenVisible = true;
+    } else if (command === "file.open") {
+      void handleOpenFile(activePane);
+    } else if (command === "workspace.openFolder") {
+      void handleOpenFolder();
+    } else if (command === "workspace.refresh" && workspaceRoot) {
+      void refreshWorkspace(workspaceRoot);
+    }
+  }
+
+  function handleGlobalKeydown(event: KeyboardEvent) {
+    const cmd = matchCommandFromKeyEvent(event);
+    if (!cmd) return;
+    event.preventDefault();
+    executeCommand(cmd);
   }
 
   function selectTab(pane: PaneId, tabId: string) {
@@ -341,20 +433,66 @@
   });
 </script>
 
+<svelte:window onkeydown={handleGlobalKeydown} />
+
 <div class={["product-shell", dragging && "dragging"]}>
   <div class="main-area">
     <aside class="sidebar">
       <div class="sidebar-header">
         <span>EXPLORER</span>
+        <div class="sidebar-header-actions">
+          <button
+            class="mini-btn"
+            onclick={() => executeCommand("search.quickOpen")}
+            title="ファイル検索 (Ctrl+P / Cmd+P)"
+          >
+            検索
+          </button>
+          {#if workspaceRoot}
+            <button
+              class="mini-btn"
+              onclick={() => executeCommand("workspace.refresh")}
+              title="ツリーと索引を更新"
+            >
+              更新
+            </button>
+          {/if}
+        </div>
       </div>
-      <div class="sidebar-body">
+      <div class="sidebar-actions">
+        <button class="open-btn" onclick={() => void handleOpenFolder()}>
+          フォルダを開く…
+        </button>
         <button class="open-btn" onclick={() => void handleOpenFile(activePane)}>
           ファイルを開く…（{activePane === "left" ? "左" : "右"}ペイン）
         </button>
-        <p class="placeholder">
-          ファイルツリーは Step 1.2 で接続予定です。
-        </p>
       </div>
+      {#if workspaceRoot}
+        <div class="workspace-meta" title={workspaceRoot}>
+          <span class="ws-name">{baseName(workspaceRoot)}</span>
+          <span class="ws-stat">
+            {#if indexing}
+              走査中...
+            {:else}
+              {indexedCount.toLocaleString()}件{#if lastScanMs !== null} ({lastScanMs.toFixed(0)}ms){/if}
+            {/if}
+          </span>
+        </div>
+        <div class="tree-scroll">
+          {#each rootEntries as entry (entry.path)}
+            <FileTreeNode
+              {entry}
+              depth={0}
+              {refreshToken}
+              onOpenFile={(p) => void openFileByPath(p, activePane)}
+            />
+          {/each}
+        </div>
+      {:else}
+        <p class="placeholder">
+          「フォルダを開く…」でワークスペースを開くとツリーとファジー検索（Ctrl+P / Cmd+P）が使えます。
+        </p>
+      {/if}
     </aside>
 
     <section class="workspace" bind:this={workspaceEl}>
@@ -506,6 +644,15 @@
   </footer>
 </div>
 
+<QuickOpenModal
+  open={quickOpenVisible}
+  {workspaceRoot}
+  {indexing}
+  {indexedCount}
+  onSelect={(p) => void openFileByPath(p, activePane)}
+  onClose={() => (quickOpenVisible = false)}
+/>
+
 <style>
   .product-shell {
     display: flex;
@@ -534,28 +681,75 @@
   }
 
   .sidebar-header {
-    padding: 6px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
     font-size: 11px;
     letter-spacing: 0.06em;
-    opacity: 0.7;
+    opacity: 0.85;
     border-bottom: 1px solid #8883;
   }
 
-  .sidebar-body {
-    padding: 10px;
+  .sidebar-header-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  .mini-btn {
+    font-size: 10px;
+    padding: 1px 6px;
+    cursor: pointer;
+    letter-spacing: 0;
+  }
+
+  .sidebar-actions {
+    padding: 8px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
+    border-bottom: 1px solid #8882;
+  }
+
+  .workspace-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    border-bottom: 1px solid #8882;
+    background: #8881;
+  }
+
+  .ws-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ws-stat {
+    opacity: 0.7;
+    flex-shrink: 0;
+    font-size: 10px;
+  }
+
+  .tree-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 4px 0;
   }
 
   .open-btn {
-    padding: 5px 10px;
+    padding: 4px 8px;
     font-size: 12px;
     cursor: pointer;
   }
 
   .placeholder {
-    margin: 0;
+    margin: 10px;
     font-size: 12px;
     opacity: 0.65;
     line-height: 1.5;

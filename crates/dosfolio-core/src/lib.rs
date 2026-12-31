@@ -182,6 +182,28 @@ where
                 should_exit: false,
             }
         }
+        "list_dir" => {
+            let Some(path_str) = req.params.get("path").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `path`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            match search::list_dir(Path::new(path_str)) {
+                Ok(entries) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!({ "entries": entries }))),
+                    should_exit: false,
+                },
+                Err(e) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, format!("List dir error: {e}"))),
+                    should_exit: false,
+                },
+            }
+        }
         "search_index" => {
             let Some(root_str) = req.params.get("root").and_then(Value::as_str) else {
                 return HandleOutcome {

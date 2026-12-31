@@ -15,6 +15,28 @@ interface SpikeFile {
   error?: string;
 }
 
+interface DirEntryInfo {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+interface SearchIndexResult {
+  fileCount: number;
+  totalBytes: number;
+  scanMs: number;
+}
+
+interface FuzzyHit {
+  path: string;
+  score: number;
+}
+
+interface SearchFuzzyResult {
+  hits: FuzzyHit[];
+  queryMs: number;
+}
+
 interface ReadFileResult {
   path: string;
   content: string;
@@ -30,6 +52,10 @@ interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
   openFileDialog: () => Promise<string | null>;
+  openFolderDialog: () => Promise<string | null>;
+  listDir: (dirPath: string) => Promise<{ entries: DirEntryInfo[] }>;
+  searchIndex: (rootPath: string) => Promise<SearchIndexResult>;
+  searchFuzzy: (query: string, limit?: number) => Promise<SearchFuzzyResult>;
   readFile: (filePath: string) => Promise<ReadFileResult>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;

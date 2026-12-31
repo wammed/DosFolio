@@ -4,6 +4,10 @@ contextBridge.exposeInMainWorld("dosfolio", {
   getSidecarStatus: () => ipcRenderer.invoke("sidecar:get-status"),
   pingSidecar: () => ipcRenderer.invoke("sidecar:ping"),
   openFileDialog: () => ipcRenderer.invoke("dialog:open-file"),
+  openFolderDialog: () => ipcRenderer.invoke("dialog:open-folder"),
+  listDir: (dirPath) => ipcRenderer.invoke("sidecar:list-dir", dirPath),
+  searchIndex: (rootPath) => ipcRenderer.invoke("sidecar:search-index", rootPath),
+  searchFuzzy: (query, limit = 50) => ipcRenderer.invoke("sidecar:search-fuzzy", query, limit),
   readFile: (filePath) => ipcRenderer.invoke("sidecar:read-file", filePath),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {

@@ -300,6 +300,37 @@ ipcMain.handle("dialog:open-file", async () => {
   return result.filePaths[0];
 });
 
+ipcMain.handle("dialog:open-folder", async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openDirectory"],
+  });
+  if (result.canceled || result.filePaths.length === 0) {
+    return null;
+  }
+  return result.filePaths[0];
+});
+
+ipcMain.handle("sidecar:list-dir", async (_event, dirPath) => {
+  if (typeof dirPath !== "string" || dirPath.length === 0) {
+    throw new Error("dirPath must be a non-empty string");
+  }
+  return rpcCall("list_dir", { path: dirPath });
+});
+
+ipcMain.handle("sidecar:search-index", async (_event, rootPath) => {
+  if (typeof rootPath !== "string" || rootPath.length === 0) {
+    throw new Error("rootPath must be a non-empty string");
+  }
+  return rpcCall("search_index", { root: rootPath });
+});
+
+ipcMain.handle("sidecar:search-fuzzy", async (_event, query, limit = 50) => {
+  if (typeof query !== "string") {
+    throw new Error("query must be a string");
+  }
+  return rpcCall("search_fuzzy", { query, limit });
+});
+
 ipcMain.handle("sidecar:read-file", async (_event, filePath) => {
   if (typeof filePath !== "string" || filePath.length === 0) {
     throw new Error("filePath must be a non-empty string");
