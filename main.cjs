@@ -15,6 +15,7 @@ let nextRpcId = 1;
 const pending = new Map();
 let isQuitting = false;
 let sidecarSaveStoppedLogged = false;
+let sidecarRecoveryStoppedLogged = false;
 let quitFlushResolver = null;
 
 let sidecarStatus = {
@@ -119,6 +120,7 @@ function startSidecar() {
 
   sidecarProc = proc;
   sidecarSaveStoppedLogged = false;
+  sidecarRecoveryStoppedLogged = false;
 
   const markStreamClosed = (streamName, err) => {
     const isBrokenPipe = err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED");
@@ -451,14 +453,44 @@ ipcMain.handle("sidecar:write-recovery", async (_event, params) => {
   if (!params || typeof params.docId !== "string" || typeof params.content !== "string") {
     throw new Error("Invalid recovery parameters");
   }
-  return rpcCall("write_recovery_buffer", params);
+  if (!sidecarProc || !sidecarProc.stdin || sidecarProc.stdin.destroyed) {
+    if (!sidecarRecoveryStoppedLogged) {
+      sidecarRecoveryStoppedLogged = true;
+      console.warn("[sidecar] write-recovery skipped because sidecar is not running");
+    }
+    return { skipped: true };
+  }
+  try {
+    return await rpcCall("write_recovery_buffer", params);
+  } catch (err) {
+    if (!sidecarRecoveryStoppedLogged) {
+      sidecarRecoveryStoppedLogged = true;
+      console.warn(`[sidecar] write-recovery failed: ${err.message}`);
+    }
+    return { skipped: true };
+  }
 });
 
 ipcMain.handle("sidecar:remove-recovery", async (_event, docId) => {
   if (typeof docId !== "string") {
     throw new Error("docId must be a string");
   }
-  return rpcCall("remove_recovery_buffer", { docId });
+  if (!sidecarProc || !sidecarProc.stdin || sidecarProc.stdin.destroyed) {
+    if (!sidecarRecoveryStoppedLogged) {
+      sidecarRecoveryStoppedLogged = true;
+      console.warn("[sidecar] remove-recovery skipped because sidecar is not running");
+    }
+    return { skipped: true };
+  }
+  try {
+    return await rpcCall("remove_recovery_buffer", { docId });
+  } catch (err) {
+    if (!sidecarRecoveryStoppedLogged) {
+      sidecarRecoveryStoppedLogged = true;
+      console.warn(`[sidecar] remove-recovery failed: ${err.message}`);
+    }
+    return { skipped: true };
+  }
 });
 
 ipcMain.handle("sidecar:list-recovery", async () => {

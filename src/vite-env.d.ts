@@ -157,8 +157,8 @@ interface DosFolioBridge {
     diskMtimeMs?: number | null;
     diskBytes?: number | null;
     diskInode?: number | null;
-  }) => Promise<{ path: string }>;
-  removeRecovery: (docId: string) => Promise<{ removed: boolean }>;
+  }) => Promise<{ path?: string; skipped?: boolean }>;
+  removeRecovery: (docId: string) => Promise<{ removed?: boolean; skipped?: boolean }>;
   listRecovery: () => Promise<{ entries: RecoveryEntry[] }>;
   loadSession: () => Promise<{ session: SessionData | null }>;
   saveSession: (sessionData: SessionData) => Promise<{ path?: string; skipped?: boolean }>;

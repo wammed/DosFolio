@@ -869,7 +869,7 @@
   }
 
   function scheduleSaveSession() {
-    if (!sessionReady || !connected) return;
+    if (!sessionReady || !connected || preparingQuit) return;
     if (sessionSaveTimer !== null) {
       window.clearTimeout(sessionSaveTimer);
     }
@@ -1077,25 +1077,40 @@
     }
   });
 
+  let preparingQuit = false;
+
   onMount(() => {
     const onBeforeUnload = () => {
-      if (!connected) return;
+      if (!connected || preparingQuit) return;
       void flushRecoveryBuffers();
       void persistSessionNow();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
 
     const unsubscribeQuit = window.dosfolio?.onPrepareQuit?.(() => {
+      if (preparingQuit) {
+        window.dosfolio?.notifyQuitReady?.();
+        return;
+      }
+      preparingQuit = true;
+      if (sessionSaveTimer !== null) {
+        window.clearTimeout(sessionSaveTimer);
+        sessionSaveTimer = null;
+      }
+      if (recoveryTimer !== null) {
+        window.clearInterval(recoveryTimer);
+        recoveryTimer = null;
+      }
+      if (watchTimer !== null) {
+        window.clearInterval(watchTimer);
+        watchTimer = null;
+      }
       if (!connected) {
         window.dosfolio?.notifyQuitReady?.();
         return;
       }
       void (async () => {
         try {
-          if (sessionSaveTimer !== null) {
-            window.clearTimeout(sessionSaveTimer);
-            sessionSaveTimer = null;
-          }
           await flushRecoveryBuffers();
           await persistSessionNow();
         } finally {
@@ -1106,7 +1121,7 @@
 
     watchTimer = window.setInterval(() => void pollExternalChanges(), 1500);
     recoveryTimer = window.setInterval(() => {
-      if (!connected) return;
+      if (!connected || preparingQuit) return;
       void flushRecoveryBuffers();
       void persistSessionNow();
     }, 5000);
