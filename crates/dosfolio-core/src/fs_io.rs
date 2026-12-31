@@ -31,6 +31,8 @@ pub struct ReadFileResult {
     pub trailing_newline: bool,
     pub is_symlink: bool,
     pub hardlink_count: u64,
+    pub mtime_ms: u64,
+    pub inode: Option<u64>,
     pub plain_text_mode: bool,
     pub long_line_no_highlight: bool,
     pub preview_auto_update: bool,
@@ -47,6 +49,51 @@ pub struct SaveFileResult {
     pub bytes: u64,
     pub encoding: String,
     pub eol: String,
+    pub mtime_ms: u64,
+    pub inode: Option<u64>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchedFileInput {
+    pub doc_id: String,
+    pub path: String,
+    pub resolved_path: String,
+    pub mtime_ms: u64,
+    pub bytes: u64,
+    pub inode: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileWatchEvent {
+    pub doc_id: String,
+    pub status: &'static str, // "modified" | "deleted" | "renamed"
+    pub new_path: Option<String>,
+    pub mtime_ms: u64,
+    pub bytes: u64,
+    pub inode: Option<u64>,
+}
+
+fn file_inode(meta: &fs::Metadata) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+fn file_mtime_ms(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn hardlink_count(meta: &fs::Metadata) -> u64 {
@@ -252,6 +299,8 @@ pub fn read_file_detected(path: &Path) -> Result<ReadFileResult, String> {
     let meta = fs::metadata(&resolved_path).map_err(|e| format!("Failed to stat file: {e}"))?;
     let bytes = meta.len();
     let nlink = hardlink_count(&meta);
+    let mtime_ms = file_mtime_ms(&meta);
+    let inode = file_inode(&meta);
 
     let raw = fs::read(&resolved_path).map_err(|e| format!("Failed to read file: {e}"))?;
     let probe_len = raw.len().min(BINARY_PROBE_BYTES);
@@ -271,6 +320,8 @@ pub fn read_file_detected(path: &Path) -> Result<ReadFileResult, String> {
             trailing_newline: false,
             is_symlink,
             hardlink_count: nlink,
+            mtime_ms,
+            inode,
             plain_text_mode: true,
             long_line_no_highlight: true,
             preview_auto_update: false,
@@ -305,6 +356,8 @@ pub fn read_file_detected(path: &Path) -> Result<ReadFileResult, String> {
         trailing_newline,
         is_symlink,
         hardlink_count: nlink,
+        mtime_ms,
+        inode,
         plain_text_mode,
         long_line_no_highlight,
         preview_auto_update,
@@ -336,6 +389,8 @@ pub fn read_file_utf8(path: &Path) -> Result<ReadFileResult, String> {
         trailing_newline,
         is_symlink: false,
         hardlink_count: 1,
+        mtime_ms: 0,
+        inode: None,
         plain_text_mode: false,
         long_line_no_highlight: false,
         preview_auto_update: bytes <= PREVIEW_AUTO_UPDATE_LIMIT,
@@ -368,6 +423,8 @@ pub fn save_file_atomic(
             bytes: 0,
             encoding: encoding.to_string(),
             eol: eol.to_string(),
+            mtime_ms: existing_meta.as_ref().map(file_mtime_ms).unwrap_or(0),
+            inode: existing_meta.as_ref().and_then(file_inode),
         });
     }
 
@@ -415,6 +472,7 @@ pub fn save_file_atomic(
         return Err(format!("Failed to save file atomically: {err}"));
     }
 
+    let after_meta = fs::metadata(&resolved_path).ok();
     Ok(SaveFileResult {
         saved: true,
         requires_hardlink_confirm: false,
@@ -424,7 +482,161 @@ pub fn save_file_atomic(
         bytes: bytes_len,
         encoding: encoding.to_string(),
         eol: eol.to_string(),
+        mtime_ms: after_meta.as_ref().map(file_mtime_ms).unwrap_or(0),
+        inode: after_meta.as_ref().and_then(file_inode),
     })
+}
+
+fn find_by_inode(dir: &Path, target_inode: u64, depth: usize) -> Option<PathBuf> {
+    if depth > 6 {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if matches!(s.as_ref(), ".git" | "node_modules" | "target" | "dist") {
+                continue;
+            }
+            if let Some(found) = find_by_inode(&path, target_inode, depth + 1) {
+                return Some(found);
+            }
+        } else if meta.file_type().is_file() && file_inode(&meta) == Some(target_inode) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Checks watched files for external modification, deletion, or inode-tracked rename (D13/D20).
+pub fn check_file_changes(
+    files: &[WatchedFileInput],
+    workspace_root: Option<&Path>,
+) -> Vec<FileWatchEvent> {
+    let mut events = Vec::new();
+    for f in files {
+        let (resolved, _is_sym) = resolve_target_path(Path::new(&f.path));
+        match fs::metadata(&resolved) {
+            Ok(meta) => {
+                let cur_mtime = file_mtime_ms(&meta);
+                let cur_bytes = meta.len();
+                let cur_inode = file_inode(&meta);
+                if cur_mtime != f.mtime_ms || cur_bytes != f.bytes || cur_inode != f.inode {
+                    events.push(FileWatchEvent {
+                        doc_id: f.doc_id.clone(),
+                        status: "modified",
+                        new_path: None,
+                        mtime_ms: cur_mtime,
+                        bytes: cur_bytes,
+                        inode: cur_inode,
+                    });
+                }
+            }
+            Err(_) => {
+                let mut renamed_to = None;
+                if let Some(ino) = f.inode {
+                    let search_root = workspace_root
+                        .map(Path::to_path_buf)
+                        .or_else(|| Path::new(&f.resolved_path).parent().map(Path::to_path_buf));
+                    if let Some(root) = search_root {
+                        renamed_to = find_by_inode(&root, ino, 0);
+                    }
+                }
+                if let Some(new_p) = renamed_to {
+                    let meta = fs::metadata(&new_p).ok();
+                    events.push(FileWatchEvent {
+                        doc_id: f.doc_id.clone(),
+                        status: "renamed",
+                        new_path: Some(new_p.to_string_lossy().into_owned()),
+                        mtime_ms: meta.as_ref().map(file_mtime_ms).unwrap_or(0),
+                        bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                        inode: meta.as_ref().and_then(file_inode),
+                    });
+                } else {
+                    events.push(FileWatchEvent {
+                        doc_id: f.doc_id.clone(),
+                        status: "deleted",
+                        new_path: None,
+                        mtime_ms: 0,
+                        bytes: 0,
+                        inode: None,
+                    });
+                }
+            }
+        }
+    }
+    events
+}
+
+fn recovery_dir() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+        && !xdg.is_empty()
+    {
+        return PathBuf::from(xdg).join("dosfolio").join("recovery");
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join(".cache")
+            .join("dosfolio")
+            .join("recovery");
+    }
+    std::env::temp_dir().join("dosfolio").join("recovery")
+}
+
+fn stable_hash_hex(key: &str) -> String {
+    // FNV-1a 64-bit hash for deterministic, filesystem-safe recovery filenames.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in key.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Writes an unsaved buffer snapshot under `~/.cache/dosfolio/recovery/` (D14).
+pub fn write_recovery_buffer(
+    doc_id: &str,
+    path: Option<&str>,
+    content: &str,
+) -> Result<String, String> {
+    let dir = recovery_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create recovery dir: {e}"))?;
+    let target = dir.join(format!("{}.json", stable_hash_hex(doc_id)));
+    let payload = serde_json::json!({
+        "docId": doc_id,
+        "path": path,
+        "content": content,
+        "updatedAtMs": SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+    });
+    let data = serde_json::to_vec(&payload)
+        .map_err(|e| format!("Failed to serialize recovery data: {e}"))?;
+    let tmp = dir.join(format!(
+        ".{}.tmp-{}",
+        stable_hash_hex(doc_id),
+        std::process::id()
+    ));
+    fs::write(&tmp, &data).map_err(|e| format!("Failed to write recovery tmp: {e}"))?;
+    fs::rename(&tmp, &target).map_err(|e| format!("Failed to commit recovery file: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Removes a recovery snapshot after save or close.
+pub fn remove_recovery_buffer(doc_id: &str) -> Result<(), String> {
+    let target = recovery_dir().join(format!("{}.json", stable_hash_hex(doc_id)));
+    if target.exists() {
+        fs::remove_file(&target).map_err(|e| format!("Failed to remove recovery file: {e}"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -581,5 +793,62 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "hard\n");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_external_modify_rename_and_delete() {
+        let dir = unique_temp_path("watch_dir");
+        fs::create_dir_all(&dir).unwrap();
+        let file_a = dir.join("a.txt");
+        let file_b = dir.join("b.txt");
+        fs::write(&file_a, "v1\n").unwrap();
+
+        let opened = read_file_detected(&file_a).unwrap();
+        let watched = vec![WatchedFileInput {
+            doc_id: opened.resolved_path.clone(),
+            path: opened.path.clone(),
+            resolved_path: opened.resolved_path.clone(),
+            mtime_ms: opened.mtime_ms,
+            bytes: opened.bytes,
+            inode: opened.inode,
+        }];
+
+        // No change initially
+        assert!(check_file_changes(&watched, Some(&dir)).is_empty());
+
+        // Modify externally
+        fs::write(&file_a, "v1_modified\n").unwrap();
+        let mods = check_file_changes(&watched, Some(&dir));
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].status, "modified");
+
+        // Rename within workspace (inode tracking on unix)
+        fs::rename(&file_a, &file_b).unwrap();
+        let rens = check_file_changes(&watched, Some(&dir));
+        assert_eq!(rens.len(), 1);
+        #[cfg(unix)]
+        {
+            assert_eq!(rens[0].status, "renamed");
+            assert_eq!(rens[0].new_path.as_deref(), file_b.to_str());
+        }
+
+        // Delete
+        fs::remove_file(&file_b).unwrap();
+        let dels = check_file_changes(&watched, Some(&dir));
+        assert_eq!(dels.len(), 1);
+        assert_eq!(dels[0].status, "deleted");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writes_and_removes_recovery_buffer() {
+        let doc_id = format!("test-recovery-{}", std::process::id());
+        let saved_path = write_recovery_buffer(&doc_id, Some("/tmp/x.md"), "unsaved\n").unwrap();
+        assert!(Path::new(&saved_path).exists());
+        let body = fs::read_to_string(&saved_path).unwrap();
+        assert!(body.contains("unsaved"));
+        remove_recovery_buffer(&doc_id).unwrap();
+        assert!(!Path::new(&saved_path).exists());
     }
 }

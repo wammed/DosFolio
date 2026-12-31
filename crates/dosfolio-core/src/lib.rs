@@ -373,6 +373,79 @@ where
             response: Some(RpcResponse::ok(id, Value::Null)),
             should_exit: true,
         },
+        "check_file_changes" => {
+            let files: Vec<fs_io::WatchedFileInput> = req
+                .params
+                .get("files")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let ws_root = req
+                .params
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(Path::new);
+            let events = fs_io::check_file_changes(&files, ws_root);
+            HandleOutcome {
+                response: Some(RpcResponse::ok(id, json!({ "events": events }))),
+                should_exit: false,
+            }
+        }
+        "write_recovery_buffer" => {
+            let Some(doc_id) = req.params.get("docId").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `docId`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let Some(content) = req.params.get("content").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `content`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let path = req.params.get("path").and_then(Value::as_str);
+            match fs_io::write_recovery_buffer(doc_id, path, content) {
+                Ok(recovery_path) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!({ "path": recovery_path }))),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
+        "remove_recovery_buffer" => {
+            let Some(doc_id) = req.params.get("docId").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `docId`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            match fs_io::remove_recovery_buffer(doc_id) {
+                Ok(()) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!({ "removed": true }))),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
         other => HandleOutcome {
             response: Some(RpcResponse::err(
                 id,

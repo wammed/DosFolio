@@ -51,6 +51,8 @@ interface ReadFileResult {
   trailingNewline: boolean;
   isSymlink: boolean;
   hardlinkCount: number;
+  mtimeMs: number;
+  inode: number | null;
   plainTextMode: boolean;
   longLineNoHighlight: boolean;
   previewAutoUpdate: boolean;
@@ -74,6 +76,26 @@ interface SaveFileResult {
   bytes: number;
   encoding: string;
   eol: string;
+  mtimeMs: number;
+  inode: number | null;
+}
+
+interface WatchedFileInput {
+  docId: string;
+  path: string;
+  resolvedPath: string;
+  mtimeMs: number;
+  bytes: number;
+  inode: number | null;
+}
+
+interface FileWatchEvent {
+  docId: string;
+  status: "modified" | "deleted" | "renamed";
+  newPath: string | null;
+  mtimeMs: number;
+  bytes: number;
+  inode: number | null;
 }
 
 interface RenderMarkdownResult {
@@ -91,6 +113,12 @@ interface DosFolioBridge {
   searchFuzzy: (query: string, limit?: number) => Promise<SearchFuzzyResult>;
   readFile: (filePath: string) => Promise<ReadFileResult>;
   saveFile: (params: SaveFileParams) => Promise<SaveFileResult>;
+  checkFileChanges: (
+    files: WatchedFileInput[],
+    workspaceRoot?: string | null,
+  ) => Promise<{ events: FileWatchEvent[] }>;
+  writeRecovery: (params: { docId: string; path: string | null; content: string }) => Promise<{ path: string }>;
+  removeRecovery: (docId: string) => Promise<{ removed: boolean }>;
   openExternalPath: (filePath: string) => Promise<string>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;

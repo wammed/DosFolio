@@ -24,6 +24,11 @@ export interface DocumentRecord {
   trailingNewline: boolean;
   isSymlink: boolean;
   hardlinkCount: number;
+  bytes: number;
+  mtimeMs: number;
+  inode: number | null;
+  externalState: "none" | "modified" | "deleted";
+  keepExternalOverride: boolean;
   plainTextMode: boolean;
   longLineNoHighlight: boolean;
   previewAutoUpdate: boolean;
@@ -64,6 +69,11 @@ export function getOrCreateFileDocument(file: ReadFileResult): DocumentRecord {
     trailingNewline: file.trailingNewline,
     isSymlink: file.isSymlink,
     hardlinkCount: file.hardlinkCount,
+    bytes: file.bytes,
+    mtimeMs: file.mtimeMs,
+    inode: file.inode,
+    externalState: "none",
+    keepExternalOverride: false,
     plainTextMode: file.plainTextMode,
     longLineNoHighlight: file.longLineNoHighlight,
     previewAutoUpdate: file.previewAutoUpdate,
@@ -92,6 +102,11 @@ export function createUntitledDocument(title: string, content: string): Document
     trailingNewline: content.endsWith("\n"),
     isSymlink: false,
     hardlinkCount: 1,
+    bytes: content.length,
+    mtimeMs: 0,
+    inode: null,
+    externalState: "none",
+    keepExternalOverride: false,
     plainTextMode: false,
     longLineNoHighlight: false,
     previewAutoUpdate: true,
@@ -201,9 +216,109 @@ export function sharedRedo(docId: string): boolean {
   return true;
 }
 
-export function markDocumentSaved(docId: string, savedVersion: number, hardlinkCount: number) {
+export function markDocumentSaved(
+  docId: string,
+  savedVersion: number,
+  hardlinkCount: number,
+  bytes?: number,
+  mtimeMs?: number,
+  inode?: number | null,
+) {
   const doc = documents.get(docId);
   if (!doc) return;
   doc.savedVersion = savedVersion;
   doc.hardlinkCount = hardlinkCount;
+  if (bytes !== undefined) doc.bytes = bytes;
+  if (mtimeMs !== undefined) doc.mtimeMs = mtimeMs;
+  if (inode !== undefined) doc.inode = inode;
+  doc.externalState = "none";
+  doc.keepExternalOverride = false;
+}
+
+export function listWatchedDocuments(): WatchedFileInput[] {
+  const list: WatchedFileInput[] = [];
+  for (const doc of documents.values()) {
+    if (!doc.path || !doc.resolvedPath) continue;
+    list.push({
+      docId: doc.id,
+      path: doc.path,
+      resolvedPath: doc.resolvedPath,
+      mtimeMs: doc.mtimeMs,
+      bytes: doc.bytes,
+      inode: doc.inode,
+    });
+  }
+  return list;
+}
+
+export function listDirtyDocuments(): DocumentRecord[] {
+  const list: DocumentRecord[] = [];
+  for (const doc of documents.values()) {
+    if (doc.version !== doc.savedVersion) {
+      list.push(doc);
+    }
+  }
+  return list;
+}
+
+export function applyReloadedDocument(docId: string, file: ReadFileResult) {
+  const doc = documents.get(docId);
+  if (!doc) return;
+  doc.path = file.path;
+  doc.resolvedPath = file.resolvedPath;
+  doc.title = baseName(file.path);
+  doc.encoding = file.encoding;
+  doc.bom = file.bom;
+  doc.eol = file.eol;
+  doc.mixedEol = file.mixedEol;
+  doc.trailingNewline = file.trailingNewline;
+  doc.isSymlink = file.isSymlink;
+  doc.hardlinkCount = file.hardlinkCount;
+  doc.bytes = file.bytes;
+  doc.mtimeMs = file.mtimeMs;
+  doc.inode = file.inode;
+  doc.content = file.content;
+  doc.externalState = "none";
+  doc.keepExternalOverride = false;
+  // External reload is a history boundary (D22).
+  doc.undoStack.length = 0;
+  doc.redoStack.length = 0;
+  doc.version += 1;
+  doc.savedVersion = doc.version;
+
+  for (const view of doc.views) {
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: file.content },
+      annotations: syncAnnotation.of(true),
+    });
+  }
+}
+
+export function setDocumentExternalState(
+  docId: string,
+  state: "none" | "modified" | "deleted",
+  keepOverride = false,
+) {
+  const doc = documents.get(docId);
+  if (!doc) return;
+  doc.externalState = state;
+  doc.keepExternalOverride = keepOverride;
+}
+
+export function renameTrackedDocument(
+  docId: string,
+  newPath: string,
+  mtimeMs: number,
+  bytes: number,
+  inode: number | null,
+) {
+  const doc = documents.get(docId);
+  if (!doc) return;
+  doc.path = newPath;
+  doc.resolvedPath = newPath;
+  doc.title = baseName(newPath);
+  doc.mtimeMs = mtimeMs;
+  doc.bytes = bytes;
+  doc.inode = inode;
+  doc.externalState = "none";
 }

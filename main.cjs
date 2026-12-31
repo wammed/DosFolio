@@ -345,6 +345,27 @@ ipcMain.handle("sidecar:save-file", async (_event, params) => {
   return rpcCall("save_file", params);
 });
 
+ipcMain.handle("sidecar:check-file-changes", async (_event, files, workspaceRoot = null) => {
+  if (!Array.isArray(files)) {
+    throw new Error("files must be an array");
+  }
+  return rpcCall("check_file_changes", { files, workspaceRoot });
+});
+
+ipcMain.handle("sidecar:write-recovery", async (_event, params) => {
+  if (!params || typeof params.docId !== "string" || typeof params.content !== "string") {
+    throw new Error("Invalid recovery parameters");
+  }
+  return rpcCall("write_recovery_buffer", params);
+});
+
+ipcMain.handle("sidecar:remove-recovery", async (_event, docId) => {
+  if (typeof docId !== "string") {
+    throw new Error("docId must be a string");
+  }
+  return rpcCall("remove_recovery_buffer", { docId });
+});
+
 ipcMain.handle("shell:open-external-path", async (_event, filePath) => {
   if (typeof filePath !== "string" || filePath.length === 0) {
     throw new Error("filePath must be a non-empty string");

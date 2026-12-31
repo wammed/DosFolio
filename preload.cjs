@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld("dosfolio", {
   searchFuzzy: (query, limit = 50) => ipcRenderer.invoke("sidecar:search-fuzzy", query, limit),
   readFile: (filePath) => ipcRenderer.invoke("sidecar:read-file", filePath),
   saveFile: (params) => ipcRenderer.invoke("sidecar:save-file", params),
+  checkFileChanges: (files, workspaceRoot = null) =>
+    ipcRenderer.invoke("sidecar:check-file-changes", files, workspaceRoot),
+  writeRecovery: (params) => ipcRenderer.invoke("sidecar:write-recovery", params),
+  removeRecovery: (docId) => ipcRenderer.invoke("sidecar:remove-recovery", docId),
   openExternalPath: (filePath) => ipcRenderer.invoke("shell:open-external-path", filePath),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {

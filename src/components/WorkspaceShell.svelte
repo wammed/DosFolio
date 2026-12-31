@@ -1,19 +1,24 @@
 <script lang="ts">
   import { flushSync, onMount, tick } from "svelte";
-  import { Prec } from "@codemirror/state";
+  import { Compartment, EditorState, Prec } from "@codemirror/state";
   import { keymap } from "@codemirror/view";
   import { basicSetup, EditorView } from "codemirror";
   import { createEditorRelocator } from "../spike/relocate";
   import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
   import {
     applyLocalChange,
+    applyReloadedDocument,
     attachView,
     createUntitledDocument,
     detachView,
     getDocument,
     getOrCreateFileDocument,
     isDocumentDirty,
+    listDirtyDocuments,
+    listWatchedDocuments,
     markDocumentSaved,
+    renameTrackedDocument,
+    setDocumentExternalState,
     sharedRedo,
     sharedUndo,
     syncAnnotation,
@@ -39,6 +44,9 @@
     language: string;
     pane: PaneId;
     dirty: boolean;
+    locked: boolean;
+    externalState: "none" | "modified" | "deleted";
+    keepExternalOverride: boolean;
     isBinary?: boolean;
     binaryBytes?: number;
   }
@@ -73,9 +81,31 @@
   let nextTabSeq = 1;
   const viewMap = new Map<string, EditorView>();
   const relocatorMap = new Map<string, ReturnType<typeof createEditorRelocator>>();
+  const lockCompartmentMap = new Map<string, Compartment>();
+  const lockNotifiedTabs = new Set<string>();
   const lastCompositionEndMap = new Map<string, number>();
   const imeBlockedClickSet = new Set<string>();
   const COMPOSITION_GUARD_WINDOW_MS = 250;
+
+  // [Step 1.3 part 2] Context menu for tab lock / open locked in opposite pane
+  let contextMenu = $state<{ tabId: string; x: number; y: number } | null>(null);
+  let transientBanner = $state<{ pane: PaneId; message: string } | null>(null);
+  let transientBannerTimer: number | null = null;
+  let watchTimer: number | null = null;
+  let recoveryTimer: number | null = null;
+  let watchBusy = false;
+
+  function showTransientWarning(pane: PaneId, message: string) {
+    moveInfo = message;
+    transientBanner = { pane, message };
+    if (transientBannerTimer !== null) {
+      window.clearTimeout(transientBannerTimer);
+    }
+    transientBannerTimer = window.setTimeout(() => {
+      transientBanner = null;
+      transientBannerTimer = null;
+    }, 4000);
+  }
 
   function baseName(filePath: string): string {
     const parts = filePath.split(/[\\/]/);
@@ -103,19 +133,97 @@
     return tabs.find((t) => t.id === id && t.pane === pane) ?? null;
   }
 
-  function syncDirtyFlags(docId: string) {
+  function syncDocumentTabs(docId: string) {
+    const doc = getDocument(docId);
     const dirty = isDocumentDirty(docId);
-    tabs = tabs.map((t) => (t.docId === docId && t.dirty !== dirty ? { ...t, dirty } : t));
+    tabs = tabs.map((t) => {
+      if (t.docId !== docId) return t;
+      return {
+        ...t,
+        title: doc ? doc.title : t.title,
+        path: doc ? doc.path : t.path,
+        dirty,
+        externalState: doc ? doc.externalState : t.externalState,
+        keepExternalOverride: doc ? doc.keepExternalOverride : t.keepExternalOverride,
+      };
+    });
   }
 
-  function createViewForTab(tabId: string, docId: string, initialText: string, host: HTMLElement) {
+  function syncDirtyFlags(docId: string) {
+    syncDocumentTabs(docId);
+  }
+
+  function toggleTabLock(tabId: string) {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab || tab.isBinary) return;
+    const nextLocked = !tab.locked;
+    tabs = tabs.map((t) => (t.id === tabId ? { ...t, locked: nextLocked } : t));
+    lockNotifiedTabs.delete(tabId);
+    const cm = viewMap.get(tabId);
+    const comp = lockCompartmentMap.get(tabId);
+    if (cm && comp) {
+      cm.dispatch({ effects: comp.reconfigure(EditorState.readOnly.of(nextLocked)) });
+    }
+    moveInfo = nextLocked ? "このタブをロックしました（保存は可能）" : "タブのロックを解除しました";
+  }
+
+  async function openTabLockedInOtherPane(tabId: string) {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab || tab.isBinary) return;
+    const doc = getDocument(tab.docId);
+    if (!doc) return;
+    const toPane: PaneId = tab.pane === "left" ? "right" : "left";
+    await openDocumentTab(toPane, doc, true);
+  }
+
+  async function reloadExternalDocument(docId: string) {
+    const doc = getDocument(docId);
+    const bridge = window.dosfolio;
+    if (!doc || !doc.path || !bridge) return;
+    try {
+      const res = await bridge.readFile(doc.path);
+      if (res.kind === "binary") {
+        errorMessage = "外部変更によりバイナリファイルになりました";
+        return;
+      }
+      applyReloadedDocument(docId, res);
+      syncDocumentTabs(docId);
+      void bridge.removeRecovery(docId);
+      moveInfo = "外部の変更を再読み込みしました";
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+  }
+
+  function keepExternalDocument(docId: string) {
+    setDocumentExternalState(docId, "modified", true);
+    syncDocumentTabs(docId);
+    moveInfo = "現在の内容を保持しました（後の保存時に外部変更の上書きを確認します）";
+  }
+
+  function createViewForTab(
+    tabId: string,
+    docId: string,
+    initialText: string,
+    host: HTMLElement,
+    initialLocked = false,
+  ) {
     const relocator = createEditorRelocator(() => viewMap.get(tabId) ?? null);
+    const lockComp = new Compartment();
     const sharedHistoryKeymap = Prec.highest(
       keymap.of([
         {
           key: "Mod-z",
           run: (view) => {
             if (view.composing) return false;
+            const t = tabs.find((item) => item.id === tabId);
+            if (t?.locked) {
+              if (!lockNotifiedTabs.has(tabId)) {
+                lockNotifiedTabs.add(tabId);
+              }
+              showTransientWarning(t.pane, "このタブはロック中");
+              return true;
+            }
             const ok = sharedUndo(docId);
             if (ok) syncDirtyFlags(docId);
             return true;
@@ -125,6 +233,14 @@
           key: "Mod-Shift-z",
           run: (view) => {
             if (view.composing) return false;
+            const t = tabs.find((item) => item.id === tabId);
+            if (t?.locked) {
+              if (!lockNotifiedTabs.has(tabId)) {
+                lockNotifiedTabs.add(tabId);
+              }
+              showTransientWarning(t.pane, "このタブはロック中");
+              return true;
+            }
             const ok = sharedRedo(docId);
             if (ok) syncDirtyFlags(docId);
             return true;
@@ -134,6 +250,14 @@
           key: "Mod-y",
           run: (view) => {
             if (view.composing) return false;
+            const t = tabs.find((item) => item.id === tabId);
+            if (t?.locked) {
+              if (!lockNotifiedTabs.has(tabId)) {
+                lockNotifiedTabs.add(tabId);
+              }
+              showTransientWarning(t.pane, "このタブはロック中");
+              return true;
+            }
             const ok = sharedRedo(docId);
             if (ok) syncDirtyFlags(docId);
             return true;
@@ -146,9 +270,24 @@
       doc: initialText,
       extensions: [
         sharedHistoryKeymap,
+        lockComp.of(EditorState.readOnly.of(initialLocked)),
         basicSetup,
         EditorView.lineWrapping,
         EditorView.domEventHandlers({
+          keydown(event) {
+            const current = tabs.find((t) => t.id === tabId);
+            if (
+              current?.locked &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              event.key.length === 1
+            ) {
+              lockNotifiedTabs.add(tabId);
+              showTransientWarning(current.pane, "このタブはロック中");
+            }
+            return false;
+          },
           focus() {
             const current = tabs.find((t) => t.id === tabId);
             if (current) {
@@ -206,6 +345,7 @@
 
     viewMap.set(tabId, cm);
     relocatorMap.set(tabId, relocator);
+    lockCompartmentMap.set(tabId, lockComp);
     attachView(docId, cm);
     return cm;
   }
@@ -227,7 +367,7 @@
     syncPaneVisibility("right");
   }
 
-  async function openDocumentTab(pane: PaneId, doc: DocumentRecord) {
+  async function openDocumentTab(pane: PaneId, doc: DocumentRecord, locked = false) {
     const id = `tab-${nextTabSeq++}`;
     const tab: EditorTab = {
       id,
@@ -237,6 +377,9 @@
       language: detectLanguageLabel(doc.path),
       pane,
       dirty: isDocumentDirty(doc.id),
+      locked,
+      externalState: doc.externalState,
+      keepExternalOverride: doc.keepExternalOverride,
     };
     tabs = [...tabs, tab];
     activeTabId = { ...activeTabId, [pane]: id };
@@ -244,7 +387,7 @@
     await tick();
 
     const host = hostForPane(pane);
-    const cm = createViewForTab(tab.id, doc.id, doc.content, host);
+    const cm = createViewForTab(tab.id, doc.id, doc.content, host, locked);
     syncAllPaneVisibility();
     cm.focus();
     updateCursorFromView(cm);
@@ -265,6 +408,9 @@
       language: "BINARY",
       pane,
       dirty: false,
+      locked: false,
+      externalState: "none",
+      keepExternalOverride: false,
       isBinary: true,
       binaryBytes: file.bytes,
     };
@@ -324,6 +470,19 @@
       errorMessage = "preload 未接続";
       return;
     }
+    if (!forceHardlink) {
+      if (doc.externalState === "deleted") {
+        const recreate = window.confirm(
+          `${doc.title} は外部で削除されています。現在の内容でファイルを再作成しますか？`,
+        );
+        if (!recreate) return;
+      } else if (doc.externalState === "modified" && doc.keepExternalOverride) {
+        const overwrite = window.confirm(
+          `${doc.title} は外部で変更されています。保存すると外部の変更を上書きします。続けますか？`,
+        );
+        if (!overwrite) return;
+      }
+    }
     const versionToSave = doc.version;
     try {
       const res = await bridge.saveFile({
@@ -344,8 +503,9 @@
         return;
       }
       if (res.saved) {
-        markDocumentSaved(doc.id, versionToSave, res.hardlinkCount);
-        syncDirtyFlags(doc.id);
+        markDocumentSaved(doc.id, versionToSave, res.hardlinkCount, res.bytes, res.mtimeMs, res.inode);
+        syncDocumentTabs(doc.id);
+        void bridge.removeRecovery(doc.id);
         moveInfo = `保存しました (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()}B)`;
       }
     } catch (err) {
@@ -459,6 +619,8 @@
       viewMap.delete(tabId);
     }
     relocatorMap.delete(tabId);
+    lockCompartmentMap.delete(tabId);
+    lockNotifiedTabs.delete(tabId);
     lastCompositionEndMap.delete(tabId);
     imeBlockedClickSet.delete(tabId);
 
@@ -495,7 +657,11 @@
     event.preventDefault();
     if (isTabComposingOrJustEnded(tabId)) {
       imeBlockedClickSet.add(tabId);
-      moveInfo = "変換中はペイン移動できません。確定してから移動してください";
+      const tab = tabs.find((t) => t.id === tabId);
+      showTransientWarning(
+        tab ? tab.pane : activePane,
+        "変換中はペイン移動できません。確定してから移動してください",
+      );
     } else {
       imeBlockedClickSet.delete(tabId);
     }
@@ -511,7 +677,10 @@
     // Guard: Chromium/fcitx5 may fire `compositionend` between mousedown and click.
     // Block both active composition and clicks immediately following compositionend.
     if (imeBlockedClickSet.delete(tabId) || isTabComposingOrJustEnded(tabId)) {
-      moveInfo = "変換中はペイン移動できません。確定してから移動してください";
+      showTransientWarning(
+        tab.pane,
+        "変換中はペイン移動できません。確定してから移動してください",
+      );
       return;
     }
 
@@ -585,6 +754,54 @@
   const activeDoc = $derived(activeTab && !activeTab.isBinary ? getDocument(activeTab.docId) : undefined);
   const leftActiveTab = $derived(getActiveTab("left"));
   const rightActiveTab = $derived(getActiveTab("right"));
+  const ctxTab = $derived(contextMenu ? tabs.find((t) => t.id === contextMenu?.tabId) : undefined);
+
+  async function pollExternalChanges() {
+    const bridge = window.dosfolio;
+    if (!bridge || watchBusy) return;
+    const files = listWatchedDocuments();
+    if (files.length === 0) return;
+    watchBusy = true;
+    try {
+      const res = await bridge.checkFileChanges(files, workspaceRoot);
+      for (const ev of res.events) {
+        if (ev.status === "modified") {
+          const doc = getDocument(ev.docId);
+          if (doc && !(doc.externalState === "modified" && doc.keepExternalOverride)) {
+            setDocumentExternalState(ev.docId, "modified", false);
+            syncDocumentTabs(ev.docId);
+          }
+        } else if (ev.status === "deleted") {
+          setDocumentExternalState(ev.docId, "deleted", false);
+          syncDocumentTabs(ev.docId);
+        } else if (ev.status === "renamed" && ev.newPath) {
+          renameTrackedDocument(ev.docId, ev.newPath, ev.mtimeMs, ev.bytes, ev.inode);
+          syncDocumentTabs(ev.docId);
+          moveInfo = `ファイル移動を追従しました: ${baseName(ev.newPath)}`;
+        }
+      }
+    } catch {
+      // Ignore transient polling errors
+    } finally {
+      watchBusy = false;
+    }
+  }
+
+  async function flushRecoveryBuffers() {
+    const bridge = window.dosfolio;
+    if (!bridge) return;
+    for (const doc of listDirtyDocuments()) {
+      try {
+        await bridge.writeRecovery({
+          docId: doc.id,
+          path: doc.path,
+          content: doc.content,
+        });
+      } catch {
+        // Best-effort periodic snapshot
+      }
+    }
+  }
 
   onMount(() => {
     void openNewTab(
@@ -594,17 +811,31 @@
       "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n左の「ファイルを開く…」またはタブバーの「開く」から UTF-8 ファイルを開けます。\n\n日本語と English の入力・編集・ペイン間移動（⇄）を試せます。\n",
     );
 
+    watchTimer = window.setInterval(() => void pollExternalChanges(), 1500);
+    recoveryTimer = window.setInterval(() => void flushRecoveryBuffers(), 5000);
+
     return () => {
+      if (transientBannerTimer !== null) window.clearTimeout(transientBannerTimer);
+      if (watchTimer !== null) window.clearInterval(watchTimer);
+      if (recoveryTimer !== null) window.clearInterval(recoveryTimer);
       for (const cm of viewMap.values()) {
         cm.destroy();
       }
       viewMap.clear();
       relocatorMap.clear();
+      lockCompartmentMap.clear();
     };
   });
 </script>
 
-<svelte:window onkeydown={handleGlobalKeydown} />
+<svelte:window
+  onkeydown={handleGlobalKeydown}
+  onclick={(e) => {
+    if (e.button !== 0 || !contextMenu) return;
+    if (e.target instanceof Element && e.target.closest(".context-menu")) return;
+    contextMenu = null;
+  }}
+/>
 
 <div class={["product-shell", dragging && "dragging"]}>
   <div class="main-area">
@@ -678,7 +909,24 @@
         <div class="tab-bar">
           <div class="tabs">
             {#each tabs.filter((t) => t.pane === "left") as tab (tab.id)}
-              <div class={["tab", activeTabId.left === tab.id && "active"]}>
+              <div
+                class={["tab", activeTabId.left === tab.id && "active"]}
+                oncontextmenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  contextMenu = { tabId: tab.id, x: e.clientX, y: e.clientY };
+                }}
+                role="presentation"
+              >
+                {#if tab.locked}
+                  <button
+                    class="tab-icon lock-icon"
+                    onclick={() => toggleTabLock(tab.id)}
+                    title="ロック解除"
+                  >
+                    🔒
+                  </button>
+                {/if}
                 <button
                   class="tab-title"
                   onclick={() => selectTab("left", tab.id)}
@@ -686,6 +934,11 @@
                 >
                   {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{tab.title}
                 </button>
+                {#if tab.externalState === "modified"}
+                  <span class="badge badge-modified">外部変更</span>
+                {:else if tab.externalState === "deleted"}
+                  <span class="badge badge-deleted">削除</span>
+                {/if}
                 <button
                   class="tab-icon"
                   onpointerdown={(e) => e.stopPropagation()}
@@ -712,6 +965,30 @@
             <button onclick={() => void handleOpenFile("left")} title="ファイルを開く">開く</button>
           </div>
         </div>
+        {#if activePane === "left" && leftActiveTab && leftActiveTab.externalState === "modified" && !leftActiveTab.keepExternalOverride}
+          <div class="external-banner" role="alert">
+            <span>このファイルは外部で変更されました。自動再読み込みはしません。</span>
+            <div class="banner-actions">
+              <button
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => void reloadExternalDocument(leftActiveTab.docId)}
+              >
+                再読み込みする
+              </button>
+              <button
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => keepExternalDocument(leftActiveTab.docId)}
+              >
+                このまま保持する（後の保存で上書き）
+              </button>
+            </div>
+          </div>
+        {/if}
+        {#if activePane === "left" && transientBanner?.pane === "left"}
+          <div class="transient-banner" role="status">
+            <span>{transientBanner.message}</span>
+          </div>
+        {/if}
         <div class="editor-host" bind:this={leftHost}>
           {#if !activeTabId.left}
             <div class="empty-pane">
@@ -749,7 +1026,24 @@
         <div class="tab-bar">
           <div class="tabs">
             {#each tabs.filter((t) => t.pane === "right") as tab (tab.id)}
-              <div class={["tab", activeTabId.right === tab.id && "active"]}>
+              <div
+                class={["tab", activeTabId.right === tab.id && "active"]}
+                oncontextmenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  contextMenu = { tabId: tab.id, x: e.clientX, y: e.clientY };
+                }}
+                role="presentation"
+              >
+                {#if tab.locked}
+                  <button
+                    class="tab-icon lock-icon"
+                    onclick={() => toggleTabLock(tab.id)}
+                    title="ロック解除"
+                  >
+                    🔒
+                  </button>
+                {/if}
                 <button
                   class="tab-title"
                   onclick={() => selectTab("right", tab.id)}
@@ -757,6 +1051,11 @@
                 >
                   {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{tab.title}
                 </button>
+                {#if tab.externalState === "modified"}
+                  <span class="badge badge-modified">外部変更</span>
+                {:else if tab.externalState === "deleted"}
+                  <span class="badge badge-deleted">削除</span>
+                {/if}
                 <button
                   class="tab-icon"
                   onpointerdown={(e) => e.stopPropagation()}
@@ -783,6 +1082,30 @@
             <button onclick={() => void handleOpenFile("right")} title="ファイルを開く">開く</button>
           </div>
         </div>
+        {#if activePane === "right" && rightActiveTab && rightActiveTab.externalState === "modified" && !rightActiveTab.keepExternalOverride}
+          <div class="external-banner" role="alert">
+            <span>このファイルは外部で変更されました。自動再読み込みはしません。</span>
+            <div class="banner-actions">
+              <button
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => void reloadExternalDocument(rightActiveTab.docId)}
+              >
+                再読み込みする
+              </button>
+              <button
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => keepExternalDocument(rightActiveTab.docId)}
+              >
+                このまま保持する（後の保存で上書き）
+              </button>
+            </div>
+          </div>
+        {/if}
+        {#if activePane === "right" && transientBanner?.pane === "right"}
+          <div class="transient-banner" role="status">
+            <span>{transientBanner.message}</span>
+          </div>
+        {/if}
         <div class="editor-host" bind:this={rightHost}>
           {#if !activeTabId.right}
             <div class="empty-pane">
@@ -826,6 +1149,11 @@
       </span>
       <span class="sep">|</span>
       <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
+      {#if activeTab && !activeTab.isBinary}
+        <button class="mini-btn" onclick={() => toggleTabLock(activeTab.id)}>
+          {activeTab.locked ? "ロック解除" : "ロック"}
+        </button>
+      {/if}
       {#if activeTab && !activeTab.isBinary && activeTab.path}
         <button class="mini-btn" onclick={() => void saveActiveTab()} title="保存 (Ctrl+S / Cmd+S)">
           保存
@@ -852,6 +1180,33 @@
   onSelect={(p) => void openFileByPath(p, activePane)}
   onClose={() => (quickOpenVisible = false)}
 />
+
+{#if contextMenu && ctxTab}
+  <div
+    class="context-menu"
+    style="left: {contextMenu.x}px; top: {contextMenu.y}px;"
+    role="menu"
+  >
+    <button
+      role="menuitem"
+      onclick={() => {
+        toggleTabLock(ctxTab.id);
+        contextMenu = null;
+      }}
+    >
+      {ctxTab.locked ? "ロックを解除" : "このタブをロック"}
+    </button>
+    <button
+      role="menuitem"
+      onclick={() => {
+        void openTabLockedInOtherPane(ctxTab.id);
+        contextMenu = null;
+      }}
+    >
+      反対ペインにロックして開く
+    </button>
+  </div>
+{/if}
 
 <style>
   .product-shell {
@@ -1077,6 +1432,90 @@
     color: #d97706;
     margin-right: 4px;
     font-size: 10px;
+  }
+
+  .lock-icon {
+    font-size: 11px;
+    padding: 0 2px;
+  }
+
+  .badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    margin-left: 2px;
+    font-weight: 600;
+  }
+
+  .badge-modified {
+    background: #d9770633;
+    color: #d97706;
+  }
+
+  .badge-deleted {
+    background: #dc262633;
+    color: #dc2626;
+  }
+
+  .external-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    background: #d9770622;
+    border-bottom: 1px solid #d9770666;
+  }
+
+  .transient-banner {
+    display: flex;
+    align-items: center;
+    padding: 5px 12px;
+    font-size: 12px;
+    background: #d9770618;
+    border-bottom: 1px solid #d9770655;
+    pointer-events: none;
+  }
+
+  .banner-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .banner-actions button {
+    font-size: 11px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
+
+  .context-menu {
+    position: fixed;
+    z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    min-width: 190px;
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid #8886;
+    border-radius: 4px;
+    box-shadow: 0 8px 24px #0004;
+    padding: 4px 0;
+  }
+
+  .context-menu button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    font-size: 12px;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+
+  .context-menu button:hover {
+    background: #3b82f628;
   }
 
   .splitter {
