@@ -26,6 +26,7 @@ interface DosFolioBridge {
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;
+  markEditorReady?: () => Promise<unknown>;
 }
 
 interface Window {

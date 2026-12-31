@@ -1,3 +1,6 @@
+const { performance } = require("node:perf_hooks");
+const processStartMs = performance.now();
+
 const { app, BrowserWindow, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -19,12 +22,27 @@ let sidecarStatus = {
   detail: "起動中...",
 };
 
+// [Step 0.4 spike] Startup timing checkpoints (ms from main process start)
+const startupMarks = {
+  windowShownMs: null,
+  sidecarReadyMs: null,
+  editorReadyMs: null,
+};
+
+function logStartupSummary() {
+  const fmt = (v) => (v === null ? "n/a" : `${v.toFixed(1)}ms`);
+  console.log(
+    `[perf:startup] windowShown=${fmt(startupMarks.windowShownMs)} sidecarReady=${fmt(startupMarks.sidecarReadyMs)} editorReady=${fmt(startupMarks.editorReadyMs)}`,
+  );
+}
+
 function resolveSidecarBinary() {
   const exe = process.platform === "win32" ? "dosfolio-core.exe" : "dosfolio-core";
-  const candidates = [
-    path.join(__dirname, "target", "debug", exe),
-    path.join(__dirname, "target", "release", exe),
-  ];
+  const debugPath = path.join(__dirname, "target", "debug", exe);
+  const releasePath = path.join(__dirname, "target", "release", exe);
+  const preferRelease =
+    process.env.DOSFOLIO_PREFER_RELEASE === "1" || process.argv.includes("--prefer-release");
+  const candidates = preferRelease ? [releasePath, debugPath] : [debugPath, releasePath];
   for (const p of candidates) {
     if (fs.existsSync(p)) {
       return p;
@@ -108,7 +126,12 @@ function startSidecar() {
     } catch {
       return;
     }
-    if (msg.id === undefined || msg.id === null) return;
+    if (msg.id === undefined || msg.id === null) {
+      if (msg.method === "search_text_match" && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("sidecar:search-match", msg.params);
+      }
+      return;
+    }
     const entry = pending.get(msg.id);
     if (!entry) return;
     pending.delete(msg.id);
@@ -153,6 +176,9 @@ function startSidecar() {
 
   rpcCall("initialize", { protocolVersion: PROTOCOL_VERSION })
     .then((result) => {
+      if (startupMarks.sidecarReadyMs === null) {
+        startupMarks.sidecarReadyMs = performance.now() - processStartMs;
+      }
       broadcastStatus({
         connected: true,
         version: result && result.version ? result.version : null,
@@ -209,6 +235,13 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, "dist", "index.html"));
   }
 
+  mainWindow.once("ready-to-show", () => {
+    if (startupMarks.windowShownMs === null) {
+      startupMarks.windowShownMs = performance.now() - processStartMs;
+      logStartupSummary();
+    }
+  });
+
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -243,6 +276,14 @@ function resolveSpikeFile() {
 const spikeInitialFile = resolveSpikeFile();
 ipcMain.handle("spike:get-initial-file", () => spikeInitialFile);
 // [/Step 0.2 spike]
+
+ipcMain.handle("perf:editor-ready", () => {
+  if (startupMarks.editorReadyMs === null) {
+    startupMarks.editorReadyMs = performance.now() - processStartMs;
+    logStartupSummary();
+  }
+  return { ...startupMarks };
+});
 
 ipcMain.handle("sidecar:get-status", () => sidecarStatus);
 ipcMain.handle("sidecar:ping", async () => {

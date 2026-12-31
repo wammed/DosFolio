@@ -11,4 +11,6 @@ contextBridge.exposeInMainWorld("dosfolio", {
   },
   // [Step 0.2 spike] Dev-only initial file reader. Remove after Step 0.2.
   getSpikeFile: () => ipcRenderer.invoke("spike:get-initial-file"),
+  // [Step 0.4 spike] Startup timing checkpoint.
+  markEditorReady: () => ipcRenderer.invoke("perf:editor-ready"),
 });

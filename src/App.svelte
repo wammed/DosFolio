@@ -435,8 +435,13 @@
         connected = status.connected;
         coreVersion = status.version;
         statusDetail = status.detail;
-        if (becameConnected && showPreview) {
-          void renderPreviewNow("cold");
+        if (becameConnected) {
+          requestAnimationFrame(() => {
+            void bridge.markEditorReady?.();
+          });
+          if (showPreview) {
+            void renderPreviewNow("cold");
+          }
         }
       };
 

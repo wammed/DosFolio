@@ -1,11 +1,15 @@
 //! Core logic and NDJSON-RPC message handling for DosFolio.
 
 pub mod markdown;
+pub mod search;
 
+use std::path::Path;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::search::{SearchState, TextMatch};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -34,6 +38,13 @@ pub struct RpcResponse {
     pub result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<RpcError>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RpcNotification {
+    pub jsonrpc: &'static str,
+    pub method: &'static str,
+    pub params: Value,
 }
 
 impl RpcResponse {
@@ -65,6 +76,18 @@ pub struct HandleOutcome {
 }
 
 pub fn handle_line(line: &str) -> HandleOutcome {
+    let mut state = SearchState::default();
+    handle_line_with_state(line, &mut state, |_n| Ok(()))
+}
+
+pub fn handle_line_with_state<F>(
+    line: &str,
+    search_state: &mut SearchState,
+    mut emit_notification: F,
+) -> HandleOutcome
+where
+    F: FnMut(RpcNotification) -> std::io::Result<()>,
+{
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return HandleOutcome {
@@ -134,6 +157,112 @@ pub fn handle_line(line: &str) -> HandleOutcome {
                     }),
                 )),
                 should_exit: false,
+            }
+        }
+        "search_index" => {
+            let Some(root_str) = req.params.get("root").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `root`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            match search_state.build_index(Path::new(root_str)) {
+                Ok(stats) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!(stats))),
+                    should_exit: false,
+                },
+                Err(e) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, format!("Index error: {e}"))),
+                    should_exit: false,
+                },
+            }
+        }
+        "search_fuzzy" => {
+            let Some(query) = req.params.get("query").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `query`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let limit = req
+                .params
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50) as usize;
+            let (hits, query_ms) = search_state.fuzzy_query(query, limit);
+            HandleOutcome {
+                response: Some(RpcResponse::ok(
+                    id,
+                    json!({
+                        "hits": hits,
+                        "queryMs": query_ms,
+                    }),
+                )),
+                should_exit: false,
+            }
+        }
+        "search_text" => {
+            let Some(root_str) = req.params.get("root").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `root`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let Some(query) = req.params.get("query").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `query`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let max_results = req
+                .params
+                .get("maxResults")
+                .and_then(Value::as_u64)
+                .unwrap_or(200) as usize;
+
+            let req_id_for_notif = id.clone();
+            let result = search_state.search_text(
+                Path::new(root_str),
+                query,
+                max_results,
+                |m: TextMatch| {
+                    emit_notification(RpcNotification {
+                        jsonrpc: "2.0",
+                        method: "search_text_match",
+                        params: json!({
+                            "requestId": req_id_for_notif,
+                            "path": m.path,
+                            "line": m.line,
+                            "text": m.text,
+                        }),
+                    })
+                },
+            );
+            match result {
+                Ok(summary) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!(summary))),
+                    should_exit: false,
+                },
+                Err(e) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, format!("Search error: {e}"))),
+                    should_exit: false,
+                },
             }
         }
         "shutdown" => HandleOutcome {
