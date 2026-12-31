@@ -1,8 +1,24 @@
 <script lang="ts">
   import { flushSync, onMount, tick } from "svelte";
+  import { Prec } from "@codemirror/state";
+  import { keymap } from "@codemirror/view";
   import { basicSetup, EditorView } from "codemirror";
   import { createEditorRelocator } from "../spike/relocate";
   import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
+  import {
+    applyLocalChange,
+    attachView,
+    createUntitledDocument,
+    detachView,
+    getDocument,
+    getOrCreateFileDocument,
+    isDocumentDirty,
+    markDocumentSaved,
+    sharedRedo,
+    sharedUndo,
+    syncAnnotation,
+    type DocumentRecord,
+  } from "../lib/documentStore";
   import FileTreeNode from "./FileTreeNode.svelte";
   import QuickOpenModal from "./QuickOpenModal.svelte";
 
@@ -17,10 +33,14 @@
 
   interface EditorTab {
     id: string;
+    docId: string;
     title: string;
     path: string | null;
     language: string;
     pane: PaneId;
+    dirty: boolean;
+    isBinary?: boolean;
+    binaryBytes?: number;
   }
 
   let { connected, coreVersion, statusDetail, onOpenHarness }: Props = $props();
@@ -83,11 +103,49 @@
     return tabs.find((t) => t.id === id && t.pane === pane) ?? null;
   }
 
-  function createViewForTab(tabId: string, initialText: string, host: HTMLElement) {
+  function syncDirtyFlags(docId: string) {
+    const dirty = isDocumentDirty(docId);
+    tabs = tabs.map((t) => (t.docId === docId && t.dirty !== dirty ? { ...t, dirty } : t));
+  }
+
+  function createViewForTab(tabId: string, docId: string, initialText: string, host: HTMLElement) {
     const relocator = createEditorRelocator(() => viewMap.get(tabId) ?? null);
+    const sharedHistoryKeymap = Prec.highest(
+      keymap.of([
+        {
+          key: "Mod-z",
+          run: (view) => {
+            if (view.composing) return false;
+            const ok = sharedUndo(docId);
+            if (ok) syncDirtyFlags(docId);
+            return true;
+          },
+        },
+        {
+          key: "Mod-Shift-z",
+          run: (view) => {
+            if (view.composing) return false;
+            const ok = sharedRedo(docId);
+            if (ok) syncDirtyFlags(docId);
+            return true;
+          },
+        },
+        {
+          key: "Mod-y",
+          run: (view) => {
+            if (view.composing) return false;
+            const ok = sharedRedo(docId);
+            if (ok) syncDirtyFlags(docId);
+            return true;
+          },
+        },
+      ]),
+    );
+
     const cm = new EditorView({
       doc: initialText,
       extensions: [
+        sharedHistoryKeymap,
         basicSetup,
         EditorView.lineWrapping,
         EditorView.domEventHandlers({
@@ -111,6 +169,19 @@
           },
         }),
         EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            const isSync = update.transactions.some((tr) => tr.annotation(syncAnnotation));
+            if (!isSync) {
+              applyLocalChange(
+                docId,
+                update.view,
+                update.startState.doc,
+                update.changes,
+                update.state.doc.toString(),
+              );
+              syncDirtyFlags(docId);
+            }
+          }
           if ((update.selectionSet || update.docChanged) && activeTabId[activePane] === tabId) {
             updateCursorFromView(update.view);
           }
@@ -135,6 +206,7 @@
 
     viewMap.set(tabId, cm);
     relocatorMap.set(tabId, relocator);
+    attachView(docId, cm);
     return cm;
   }
 
@@ -155,14 +227,16 @@
     syncPaneVisibility("right");
   }
 
-  async function openNewTab(pane: PaneId, title: string, path: string | null, content: string) {
+  async function openDocumentTab(pane: PaneId, doc: DocumentRecord) {
     const id = `tab-${nextTabSeq++}`;
     const tab: EditorTab = {
       id,
-      title,
-      path,
-      language: detectLanguageLabel(path),
+      docId: doc.id,
+      title: doc.title,
+      path: doc.path,
+      language: detectLanguageLabel(doc.path),
       pane,
+      dirty: isDocumentDirty(doc.id),
     };
     tabs = [...tabs, tab];
     activeTabId = { ...activeTabId, [pane]: id };
@@ -170,10 +244,35 @@
     await tick();
 
     const host = hostForPane(pane);
-    const cm = createViewForTab(tab.id, content, host);
+    const cm = createViewForTab(tab.id, doc.id, doc.content, host);
     syncAllPaneVisibility();
     cm.focus();
     updateCursorFromView(cm);
+  }
+
+  async function openNewTab(pane: PaneId, title: string, _path: string | null, content: string) {
+    const doc = createUntitledDocument(title, content);
+    await openDocumentTab(pane, doc);
+  }
+
+  async function openBinaryTab(pane: PaneId, file: ReadFileResult) {
+    const id = `tab-${nextTabSeq++}`;
+    const tab: EditorTab = {
+      id,
+      docId: `binary-${id}`,
+      title: baseName(file.path),
+      path: file.path,
+      language: "BINARY",
+      pane,
+      dirty: false,
+      isBinary: true,
+      binaryBytes: file.bytes,
+    };
+    tabs = [...tabs, tab];
+    activeTabId = { ...activeTabId, [pane]: id };
+    activePane = pane;
+    await tick();
+    syncAllPaneVisibility();
   }
 
   async function openFileByPath(filePath: string, pane: PaneId = activePane) {
@@ -185,7 +284,70 @@
     }
     try {
       const result = await bridge.readFile(filePath);
-      await openNewTab(pane, baseName(result.path), result.path, result.content);
+      if (result.kind === "binary") {
+        await openBinaryTab(pane, result);
+        return;
+      }
+      if (result.encodingAmbiguous) {
+        const proceed = window.confirm(
+          `${baseName(result.path)} の文字コード推定が曖昧です（推定: ${result.encoding}）。このまま開きますか？`,
+        );
+        if (!proceed) return;
+      }
+      const doc = getOrCreateFileDocument(result);
+      await openDocumentTab(pane, doc);
+      const flags: string[] = [];
+      if (result.plainTextMode) flags.push("巨大ファイル: プレーンテキストモード");
+      else if (result.longLineNoHighlight) flags.push("長行(1万文字超): ハイライト停止");
+      if (result.mixedEol) flags.push("改行混在");
+      if (result.isSymlink) flags.push("symlink");
+      if (flags.length > 0) {
+        moveInfo = flags.join(" / ");
+      }
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+  }
+
+  async function saveActiveTab(forceHardlink = false) {
+    errorMessage = null;
+    const tab = getActiveTab(activePane);
+    if (!tab || tab.isBinary) return;
+    const doc = getDocument(tab.docId);
+    if (!doc) return;
+    if (!doc.path) {
+      moveInfo = "無題タブは保存先パスがありません（ファイルを開いて編集してください）";
+      return;
+    }
+    const bridge = window.dosfolio;
+    if (!bridge) {
+      errorMessage = "preload 未接続";
+      return;
+    }
+    const versionToSave = doc.version;
+    try {
+      const res = await bridge.saveFile({
+        path: doc.path,
+        content: doc.content,
+        encoding: doc.encoding,
+        bom: doc.bom,
+        eol: doc.eol,
+        forceHardlink,
+      });
+      if (res.requiresHardlinkConfirm) {
+        const ok = window.confirm(
+          `このファイルにはハードリンク（${res.hardlinkCount}件）が存在します。アトミック置換するとリンクが切れます。保存を続けますか？`,
+        );
+        if (ok) {
+          await saveActiveTab(true);
+        }
+        return;
+      }
+      if (res.saved) {
+        markDocumentSaved(doc.id, versionToSave, res.hardlinkCount);
+        syncDirtyFlags(doc.id);
+        moveInfo = `保存しました (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()}B)`;
+      }
     } catch (err) {
       errorMessage = (err as Error).message;
     }
@@ -259,6 +421,8 @@
       quickOpenVisible = true;
     } else if (command === "file.open") {
       void handleOpenFile(activePane);
+    } else if (command === "file.save") {
+      void saveActiveTab();
     } else if (command === "workspace.openFolder") {
       void handleOpenFolder();
     } else if (command === "workspace.refresh" && workspaceRoot) {
@@ -285,8 +449,12 @@
   }
 
   function closeTab(pane: PaneId, tabId: string) {
+    const closingTab = tabs.find((t) => t.id === tabId);
     const cm = viewMap.get(tabId);
     if (cm) {
+      if (closingTab) {
+        detachView(closingTab.docId, cm);
+      }
       cm.destroy();
       viewMap.delete(tabId);
     }
@@ -414,6 +582,9 @@
   }
 
   const activeTab = $derived(getActiveTab(activePane));
+  const activeDoc = $derived(activeTab && !activeTab.isBinary ? getDocument(activeTab.docId) : undefined);
+  const leftActiveTab = $derived(getActiveTab("left"));
+  const rightActiveTab = $derived(getActiveTab("right"));
 
   onMount(() => {
     void openNewTab(
@@ -513,7 +684,7 @@
                   onclick={() => selectTab("left", tab.id)}
                   title={tab.path ?? tab.title}
                 >
-                  {tab.title}
+                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{tab.title}
                 </button>
                 <button
                   class="tab-icon"
@@ -546,6 +717,14 @@
             <div class="empty-pane">
               <button onclick={() => void handleOpenFile("left")}>ファイルを開く…</button>
             </div>
+          {:else if leftActiveTab?.isBinary}
+            <div class="binary-pane">
+              <p>バイナリファイルのためエディタでは開きません（D19）</p>
+              <p class="binary-meta">{leftActiveTab.path}（{(leftActiveTab.binaryBytes ?? 0).toLocaleString()} B）</p>
+              <button onclick={() => leftActiveTab?.path && void window.dosfolio?.openExternalPath(leftActiveTab.path)}>
+                外部アプリで開く
+              </button>
+            </div>
           {/if}
         </div>
       </div>
@@ -576,7 +755,7 @@
                   onclick={() => selectTab("right", tab.id)}
                   title={tab.path ?? tab.title}
                 >
-                  {tab.title}
+                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{tab.title}
                 </button>
                 <button
                   class="tab-icon"
@@ -609,6 +788,14 @@
             <div class="empty-pane">
               <button onclick={() => void handleOpenFile("right")}>ファイルを開く…</button>
             </div>
+          {:else if rightActiveTab?.isBinary}
+            <div class="binary-pane">
+              <p>バイナリファイルのためエディタでは開きません（D19）</p>
+              <p class="binary-meta">{rightActiveTab.path}（{(rightActiveTab.binaryBytes ?? 0).toLocaleString()} B）</p>
+              <button onclick={() => rightActiveTab?.path && void window.dosfolio?.openExternalPath(rightActiveTab.path)}>
+                外部アプリで開く
+              </button>
+            </div>
           {/if}
         </div>
       </div>
@@ -628,9 +815,22 @@
       <span class="sep">|</span>
       <span title={activeTab?.path ?? ""}>{activeTab ? activeTab.title : "ファイルなし"}</span>
       <span class="sep">|</span>
-      <span>{activeTab ? activeTab.language : "-"}</span>
+      <span>
+        {#if activeDoc}
+          {activeDoc.encoding}{activeDoc.bom ? " BOM" : ""} / {activeDoc.eol}{activeDoc.mixedEol ? " (混在)" : ""}{activeDoc.isSymlink ? " / symlink" : ""}
+        {:else if activeTab?.isBinary}
+          BINARY
+        {:else}
+          -
+        {/if}
+      </span>
       <span class="sep">|</span>
       <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
+      {#if activeTab && !activeTab.isBinary && activeTab.path}
+        <button class="mini-btn" onclick={() => void saveActiveTab()} title="保存 (Ctrl+S / Cmd+S)">
+          保存
+        </button>
+      {/if}
       {#if moveInfo}
         <span class="sep">|</span>
         <span class="move-info">{moveInfo}</span>
@@ -853,6 +1053,30 @@
     justify-content: center;
     height: 100%;
     opacity: 0.7;
+  }
+
+  .binary-pane {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 100%;
+    padding: 16px;
+    text-align: center;
+  }
+
+  .binary-meta {
+    margin: 0;
+    font-size: 12px;
+    opacity: 0.75;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  .dirty-dot {
+    color: #d97706;
+    margin-right: 4px;
+    font-size: 10px;
   }
 
   .splitter {

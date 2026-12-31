@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("dosfolio", {
   searchIndex: (rootPath) => ipcRenderer.invoke("sidecar:search-index", rootPath),
   searchFuzzy: (query, limit = 50) => ipcRenderer.invoke("sidecar:search-fuzzy", query, limit),
   readFile: (filePath) => ipcRenderer.invoke("sidecar:read-file", filePath),
+  saveFile: (params) => ipcRenderer.invoke("sidecar:save-file", params),
+  openExternalPath: (filePath) => ipcRenderer.invoke("shell:open-external-path", filePath),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {
     const listener = (_event, status) => callback(status);

@@ -146,7 +146,66 @@ where
                     should_exit: false,
                 };
             };
-            match fs_io::read_file_utf8(Path::new(path_str)) {
+            match fs_io::read_file_detected(Path::new(path_str)) {
+                Ok(result) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!(result))),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
+        "save_file" => {
+            let Some(path_str) = req.params.get("path").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `path`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let Some(content) = req.params.get("content").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `content`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let encoding = req
+                .params
+                .get("encoding")
+                .and_then(Value::as_str)
+                .unwrap_or("UTF-8");
+            let bom = req
+                .params
+                .get("bom")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let eol = req
+                .params
+                .get("eol")
+                .and_then(Value::as_str)
+                .unwrap_or("LF");
+            let force_hardlink = req
+                .params
+                .get("forceHardlink")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            match fs_io::save_file_atomic(
+                Path::new(path_str),
+                content,
+                encoding,
+                bom,
+                eol,
+                force_hardlink,
+            ) {
                 Ok(result) => HandleOutcome {
                     response: Some(RpcResponse::ok(id, json!(result))),
                     should_exit: false,

@@ -39,8 +39,41 @@ interface SearchFuzzyResult {
 
 interface ReadFileResult {
   path: string;
+  resolvedPath: string;
+  kind: "text" | "binary";
   content: string;
   bytes: number;
+  encoding: string;
+  bom: boolean;
+  encodingAmbiguous: boolean;
+  eol: string;
+  mixedEol: boolean;
+  trailingNewline: boolean;
+  isSymlink: boolean;
+  hardlinkCount: number;
+  plainTextMode: boolean;
+  longLineNoHighlight: boolean;
+  previewAutoUpdate: boolean;
+}
+
+interface SaveFileParams {
+  path: string;
+  content: string;
+  encoding: string;
+  bom: boolean;
+  eol: string;
+  forceHardlink?: boolean;
+}
+
+interface SaveFileResult {
+  saved: boolean;
+  requiresHardlinkConfirm: boolean;
+  hardlinkCount: number;
+  path: string;
+  resolvedPath: string;
+  bytes: number;
+  encoding: string;
+  eol: string;
 }
 
 interface RenderMarkdownResult {
@@ -57,6 +90,8 @@ interface DosFolioBridge {
   searchIndex: (rootPath: string) => Promise<SearchIndexResult>;
   searchFuzzy: (query: string, limit?: number) => Promise<SearchFuzzyResult>;
   readFile: (filePath: string) => Promise<ReadFileResult>;
+  saveFile: (params: SaveFileParams) => Promise<SaveFileResult>;
+  openExternalPath: (filePath: string) => Promise<string>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;

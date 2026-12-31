@@ -1,7 +1,7 @@
 const { performance } = require("node:perf_hooks");
 const processStartMs = performance.now();
 
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -336,6 +336,20 @@ ipcMain.handle("sidecar:read-file", async (_event, filePath) => {
     throw new Error("filePath must be a non-empty string");
   }
   return rpcCall("read_file", { path: filePath });
+});
+
+ipcMain.handle("sidecar:save-file", async (_event, params) => {
+  if (!params || typeof params.path !== "string" || typeof params.content !== "string") {
+    throw new Error("Invalid save parameters");
+  }
+  return rpcCall("save_file", params);
+});
+
+ipcMain.handle("shell:open-external-path", async (_event, filePath) => {
+  if (typeof filePath !== "string" || filePath.length === 0) {
+    throw new Error("filePath must be a non-empty string");
+  }
+  return shell.openPath(filePath);
 });
 
 ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {
