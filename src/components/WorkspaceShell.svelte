@@ -254,7 +254,13 @@
     const deferred = relocator.relocate(
       targetHost,
       (res) => {
-        moveInfo = `移設 ${fromPane}→${toPane} scroll:${Math.round(res.before.scrollTop)}→${Math.round(res.afterScrollTop)} sel:${res.before.selFrom}-${res.before.selTo}→${res.afterSelFrom}-${res.afterSelTo} focus:${res.before.hadFocus}→${res.afterFocus}`;
+        // macOS may drop a synchronous focus() called in the same frame as DOM relocation.
+        // Explicitly re-focus after visibility sync and rAF when the moved tab is active.
+        if (activeTabId[toPane] === tabId) {
+          cm.focus();
+        }
+        const finalFocus = cm.hasFocus;
+        moveInfo = `移設 ${fromPane}→${toPane} scroll:${Math.round(res.before.scrollTop)}→${Math.round(res.afterScrollTop)} sel:${res.before.selFrom}-${res.before.selTo}→${res.afterSelFrom}-${res.afterSelTo} focus:${res.before.hadFocus}→${finalFocus}`;
         if (res.deferred) {
           moveInfo += " [IME確定後]";
         }
