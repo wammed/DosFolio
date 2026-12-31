@@ -1,5 +1,6 @@
 //! Core logic and NDJSON-RPC message handling for DosFolio.
 
+pub mod fs_io;
 pub mod markdown;
 pub mod search;
 
@@ -134,6 +135,28 @@ where
             response: Some(RpcResponse::ok(id, json!("pong"))),
             should_exit: false,
         },
+        "read_file" => {
+            let Some(path_str) = req.params.get("path").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `path`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            match fs_io::read_file_utf8(Path::new(path_str)) {
+                Ok(result) => HandleOutcome {
+                    response: Some(RpcResponse::ok(id, json!(result))),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
         "render_markdown" => {
             let Some(text) = req.params.get("markdown").and_then(Value::as_str) else {
                 return HandleOutcome {

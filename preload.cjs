@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("dosfolio", {
   getSidecarStatus: () => ipcRenderer.invoke("sidecar:get-status"),
   pingSidecar: () => ipcRenderer.invoke("sidecar:ping"),
+  openFileDialog: () => ipcRenderer.invoke("dialog:open-file"),
+  readFile: (filePath) => ipcRenderer.invoke("sidecar:read-file", filePath),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {
     const listener = (_event, status) => callback(status);

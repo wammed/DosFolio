@@ -15,6 +15,12 @@ interface SpikeFile {
   error?: string;
 }
 
+interface ReadFileResult {
+  path: string;
+  content: string;
+  bytes: number;
+}
+
 interface RenderMarkdownResult {
   html: string;
   convertMs: number;
@@ -23,6 +29,8 @@ interface RenderMarkdownResult {
 interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
+  openFileDialog: () => Promise<string | null>;
+  readFile: (filePath: string) => Promise<ReadFileResult>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;

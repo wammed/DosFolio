@@ -1,7 +1,7 @@
 const { performance } = require("node:perf_hooks");
 const processStartMs = performance.now();
 
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -290,6 +290,23 @@ ipcMain.handle("sidecar:ping", async () => {
   const res = await rpcCall("ping");
   return res;
 });
+ipcMain.handle("dialog:open-file", async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openFile"],
+  });
+  if (result.canceled || result.filePaths.length === 0) {
+    return null;
+  }
+  return result.filePaths[0];
+});
+
+ipcMain.handle("sidecar:read-file", async (_event, filePath) => {
+  if (typeof filePath !== "string" || filePath.length === 0) {
+    throw new Error("filePath must be a non-empty string");
+  }
+  return rpcCall("read_file", { path: filePath });
+});
+
 ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {
   if (typeof markdown !== "string") {
     throw new Error("markdown must be a string");

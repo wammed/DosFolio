@@ -2,6 +2,7 @@
   import { flushSync, onMount } from "svelte";
   import { Compartment } from "@codemirror/state";
   import { basicSetup, EditorView } from "codemirror";
+  import WorkspaceShell from "./components/WorkspaceShell.svelte";
   import {
     NORMAL_DOC,
     generate100kLines,
@@ -23,6 +24,9 @@
     formatDist,
     inspectSourcepos,
   } from "./spike/preview";
+
+  // [Step 1.1] Product UI is default; Step 0.2-0.4 harness stays co-located and switchable.
+  let viewMode = $state<"product" | "harness">("product");
 
   // [Step 0.2 spike] UI and measurements for CodeMirror 6 evaluation.
   const wrapCompartment = new Compartment();
@@ -421,7 +425,9 @@
 
     view = cm;
     updateDocMeta(cm);
-    cm.focus();
+    if (viewMode === "harness") {
+      cm.focus();
+    }
 
     let unsubscribe: (() => void) | undefined;
     const bridge = window.dosfolio;
@@ -478,9 +484,21 @@
   });
 </script>
 
-<div class="shell">
+<div class={["product-container", viewMode !== "product" && "hidden-shell"]}>
+  <WorkspaceShell
+    {connected}
+    {coreVersion}
+    {statusDetail}
+    onOpenHarness={() => (viewMode = "harness")}
+  />
+</div>
+
+<div class={["shell", viewMode !== "harness" && "hidden-shell"]}>
   <!-- [Step 0.2 + 0.3 spike] Dev toolbar -->
   <header class="spike-bar">
+    <div class="group">
+      <button onclick={() => (viewMode = "product")}>← 製品 UI に戻る</button>
+    </div>
     <div class="group">
       <button onclick={() => loadContent("通常", NORMAL_DOC)}>通常</button>
       <button onclick={() => loadContent("10万行", generate100kLines())}>10万行</button>
@@ -590,6 +608,15 @@
     flex-direction: column;
     width: 100%;
     height: 100%;
+  }
+
+  .product-container {
+    width: 100%;
+    height: 100%;
+  }
+
+  .hidden-shell {
+    display: none !important;
   }
 
   .spike-bar {

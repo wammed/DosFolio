@@ -1,0 +1,713 @@
+<script lang="ts">
+  import { flushSync, onMount, tick } from "svelte";
+  import { basicSetup, EditorView } from "codemirror";
+  import { createEditorRelocator } from "../spike/relocate";
+
+  interface Props {
+    connected: boolean;
+    coreVersion: string | null;
+    statusDetail: string | null;
+    onOpenHarness: () => void;
+  }
+
+  type PaneId = "left" | "right";
+
+  interface EditorTab {
+    id: string;
+    title: string;
+    path: string | null;
+    language: string;
+    pane: PaneId;
+  }
+
+  let { connected, coreVersion, statusDetail, onOpenHarness }: Props = $props();
+
+  let leftHost: HTMLElement;
+  let rightHost: HTMLElement;
+  let workspaceEl: HTMLElement;
+
+  let tabs = $state<EditorTab[]>([]);
+  let activeTabId = $state<Record<PaneId, string | null>>({
+    left: null,
+    right: null,
+  });
+  let activePane = $state<PaneId>("left");
+  let leftRatio = $state(0.5);
+  let cursorPos = $state({ line: 1, col: 1 });
+  let errorMessage = $state<string | null>(null);
+  let moveInfo = $state<string | null>(null);
+  let dragging = $state(false);
+
+  let nextTabSeq = 1;
+  const viewMap = new Map<string, EditorView>();
+  const relocatorMap = new Map<string, ReturnType<typeof createEditorRelocator>>();
+  const lastCompositionEndMap = new Map<string, number>();
+  const imeBlockedClickSet = new Set<string>();
+  const COMPOSITION_GUARD_WINDOW_MS = 250;
+
+  function baseName(filePath: string): string {
+    const parts = filePath.split(/[\\/]/);
+    return parts[parts.length - 1] || filePath;
+  }
+
+  // Only installed Lezer language packages are enabled; fallback is plain text.
+  function detectLanguageLabel(_filePath: string | null): string {
+    return "plain text";
+  }
+
+  function hostForPane(pane: PaneId): HTMLElement {
+    return pane === "left" ? leftHost : rightHost;
+  }
+
+  function updateCursorFromView(view: EditorView) {
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    cursorPos = { line: line.number, col: head - line.from + 1 };
+  }
+
+  function getActiveTab(pane: PaneId): EditorTab | null {
+    const id = activeTabId[pane];
+    if (!id) return null;
+    return tabs.find((t) => t.id === id && t.pane === pane) ?? null;
+  }
+
+  function createViewForTab(tab: EditorTab, initialText: string, host: HTMLElement) {
+    const relocator = createEditorRelocator(() => viewMap.get(tab.id) ?? null);
+    const cm = new EditorView({
+      doc: initialText,
+      extensions: [
+        basicSetup,
+        EditorView.lineWrapping,
+        EditorView.domEventHandlers({
+          focus() {
+            activePane = tab.pane;
+            updateCursorFromView(cm);
+            return false;
+          },
+          compositionstart() {
+            imeBlockedClickSet.delete(tab.id);
+            relocator.onCompositionStart();
+            return false;
+          },
+          compositionend() {
+            lastCompositionEndMap.set(tab.id, performance.now());
+            relocator.onCompositionEnd();
+            return false;
+          },
+        }),
+        EditorView.updateListener.of((update) => {
+          if ((update.selectionSet || update.docChanged) && activeTabId[activePane] === tab.id) {
+            updateCursorFromView(update.view);
+          }
+        }),
+        EditorView.theme({
+          "&": {
+            height: "100%",
+            fontSize: "14px",
+          },
+          ".cm-scroller": {
+            fontFamily:
+              'ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Gothic ProN", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace',
+            lineHeight: "1.6",
+          },
+          ".cm-content": {
+            padding: "10px 14px",
+          },
+        }),
+      ],
+      parent: host,
+    });
+
+    viewMap.set(tab.id, cm);
+    relocatorMap.set(tab.id, relocator);
+    return cm;
+  }
+
+  function syncPaneVisibility(pane: PaneId) {
+    const activeId = activeTabId[pane];
+    for (const tab of tabs) {
+      if (tab.pane !== pane) continue;
+      const cm = viewMap.get(tab.id);
+      if (!cm) continue;
+      // CodeMirror's base theme sets `display: flex !important` on `.cm-editor`,
+      // so plain `style.display = "none"` is overridden. Use a class with `!important`.
+      cm.dom.classList.toggle("cm-tab-hidden", tab.id !== activeId);
+    }
+  }
+
+  async function openNewTab(pane: PaneId, title: string, path: string | null, content: string) {
+    const id = `tab-${nextTabSeq++}`;
+    const tab: EditorTab = {
+      id,
+      title,
+      path,
+      language: detectLanguageLabel(path),
+      pane,
+    };
+    tabs = [...tabs, tab];
+    activeTabId = { ...activeTabId, [pane]: id };
+    activePane = pane;
+    await tick();
+
+    const host = hostForPane(pane);
+    const cm = createViewForTab(tab, content, host);
+    syncPaneVisibility(pane);
+    cm.focus();
+    updateCursorFromView(cm);
+  }
+
+  async function handleOpenFile(pane: PaneId = activePane) {
+    errorMessage = null;
+    const bridge = window.dosfolio;
+    if (!bridge) {
+      errorMessage = "preload 未接続";
+      return;
+    }
+    try {
+      const selected = await bridge.openFileDialog();
+      if (!selected) return;
+      const result = await bridge.readFile(selected);
+      await openNewTab(pane, baseName(result.path), result.path, result.content);
+    } catch (err) {
+      errorMessage = (err as Error).message;
+    }
+  }
+
+  function selectTab(pane: PaneId, tabId: string) {
+    activeTabId = { ...activeTabId, [pane]: tabId };
+    activePane = pane;
+    syncPaneVisibility(pane);
+    const cm = viewMap.get(tabId);
+    if (cm) {
+      cm.focus();
+      updateCursorFromView(cm);
+    }
+  }
+
+  function closeTab(pane: PaneId, tabId: string) {
+    const cm = viewMap.get(tabId);
+    if (cm) {
+      cm.destroy();
+      viewMap.delete(tabId);
+    }
+    relocatorMap.delete(tabId);
+    lastCompositionEndMap.delete(tabId);
+    imeBlockedClickSet.delete(tabId);
+
+    const remainingInPane = tabs.filter((t) => t.pane === pane && t.id !== tabId);
+    tabs = tabs.filter((t) => t.id !== tabId);
+
+    if (activeTabId[pane] === tabId) {
+      const nextActive =
+        remainingInPane.length > 0 ? remainingInPane[remainingInPane.length - 1].id : null;
+      activeTabId = { ...activeTabId, [pane]: nextActive };
+    }
+    syncPaneVisibility(pane);
+    if (activeTabId[pane]) {
+      const nextView = viewMap.get(activeTabId[pane]!);
+      if (nextView) {
+        nextView.focus();
+        updateCursorFromView(nextView);
+      }
+    }
+  }
+
+  function isTabComposingOrJustEnded(tabId: string): boolean {
+    const cm = viewMap.get(tabId);
+    const relocator = relocatorMap.get(tabId);
+    if (!cm) return false;
+    if (cm.composing || cm.compositionStarted || Boolean(relocator?.isComposing())) {
+      return true;
+    }
+    const lastEnd = lastCompositionEndMap.get(tabId);
+    return lastEnd !== undefined && performance.now() - lastEnd < COMPOSITION_GUARD_WINDOW_MS;
+  }
+
+  function handleMoveMouseDown(event: MouseEvent, tabId: string) {
+    event.preventDefault();
+    if (isTabComposingOrJustEnded(tabId)) {
+      imeBlockedClickSet.add(tabId);
+      moveInfo = "変換中はペイン移動できません。確定してから移動してください";
+    } else {
+      imeBlockedClickSet.delete(tabId);
+    }
+  }
+
+  // Always relocate EditorView across panes via the Step 0.2 save/restore wrapper.
+  function moveTabToOtherPane(tabId: string) {
+    const tab = tabs.find((t) => t.id === tabId);
+    const relocator = relocatorMap.get(tabId);
+    const cm = viewMap.get(tabId);
+    if (!tab || !relocator || !cm) return;
+
+    // Guard: Chromium/fcitx5 may fire `compositionend` between mousedown and click.
+    // Block both active composition and clicks immediately following compositionend.
+    if (imeBlockedClickSet.delete(tabId) || isTabComposingOrJustEnded(tabId)) {
+      moveInfo = "変換中はペイン移動できません。確定してから移動してください";
+      return;
+    }
+
+    const fromPane = tab.pane;
+    const toPane: PaneId = fromPane === "left" ? "right" : "left";
+    const targetHost = hostForPane(toPane);
+
+    const deferred = relocator.relocate(
+      targetHost,
+      (res) => {
+        moveInfo = `移設 ${fromPane}→${toPane} scroll:${Math.round(res.before.scrollTop)}→${Math.round(res.afterScrollTop)} sel:${res.before.selFrom}-${res.before.selTo}→${res.afterSelFrom}-${res.afterSelTo} focus:${res.before.hadFocus}→${res.afterFocus}`;
+        if (res.deferred) {
+          moveInfo += " [IME確定後]";
+        }
+        updateCursorFromView(cm);
+      },
+      () => {
+        flushSync(() => {
+          const prevRemaining = tabs.filter((t) => t.pane === fromPane && t.id !== tabId);
+          tabs = tabs.map((t) => (t.id === tabId ? { ...t, pane: toPane } : t));
+          activeTabId = {
+            ...activeTabId,
+            [fromPane]:
+              activeTabId[fromPane] === tabId
+                ? prevRemaining.length > 0
+                  ? prevRemaining[prevRemaining.length - 1].id
+                  : null
+                : activeTabId[fromPane],
+            [toPane]: tabId,
+          };
+          activePane = toPane;
+        });
+        syncPaneVisibility(fromPane);
+        syncPaneVisibility(toPane);
+        cm.dom.classList.remove("cm-tab-hidden");
+      },
+    );
+
+    if (deferred) {
+      moveInfo = "IME 未確定中のため確定後に移動します";
+    }
+  }
+
+  function startSplitDrag(event: PointerEvent) {
+    event.preventDefault();
+    dragging = true;
+    const onMove = (e: PointerEvent) => {
+      if (!workspaceEl) return;
+      const rect = workspaceEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = (e.clientX - rect.left) / rect.width;
+      leftRatio = Math.min(0.8, Math.max(0.2, ratio));
+    };
+    const onUp = () => {
+      dragging = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  const activeTab = $derived(getActiveTab(activePane));
+
+  onMount(() => {
+    void openNewTab(
+      "left",
+      "Welcome",
+      null,
+      "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n左の「ファイルを開く…」またはタブバーの「開く」から UTF-8 ファイルを開けます。\n\n日本語と English の入力・編集・ペイン間移動（⇄）を試せます。\n",
+    );
+
+    return () => {
+      for (const cm of viewMap.values()) {
+        cm.destroy();
+      }
+      viewMap.clear();
+      relocatorMap.clear();
+    };
+  });
+</script>
+
+<div class={["product-shell", dragging && "dragging"]}>
+  <div class="main-area">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <span>EXPLORER</span>
+      </div>
+      <div class="sidebar-body">
+        <button class="open-btn" onclick={() => void handleOpenFile(activePane)}>
+          ファイルを開く…（{activePane === "left" ? "左" : "右"}ペイン）
+        </button>
+        <p class="placeholder">
+          ファイルツリーは Step 1.2 で接続予定です。
+        </p>
+      </div>
+    </aside>
+
+    <section class="workspace" bind:this={workspaceEl}>
+      <!-- Left Pane -->
+      <div
+        class={["pane", activePane === "left" && "focused-pane"]}
+        style="flex-basis: {leftRatio * 100}%;"
+        role="region"
+        aria-label="Left pane"
+        onpointerdown={() => (activePane = "left")}
+      >
+        <div class="tab-bar">
+          <div class="tabs">
+            {#each tabs.filter((t) => t.pane === "left") as tab (tab.id)}
+              <div class={["tab", activeTabId.left === tab.id && "active"]}>
+                <button
+                  class="tab-title"
+                  onclick={() => selectTab("left", tab.id)}
+                  title={tab.path ?? tab.title}
+                >
+                  {tab.title}
+                </button>
+                <button
+                  class="tab-icon"
+                  onmousedown={(e) => handleMoveMouseDown(e, tab.id)}
+                  onclick={() => moveTabToOtherPane(tab.id)}
+                  title="右ペインへ移動"
+                >
+                  ⇄
+                </button>
+                <button
+                  class="tab-icon"
+                  onclick={() => closeTab("left", tab.id)}
+                  title="閉じる"
+                >
+                  ×
+                </button>
+              </div>
+            {/each}
+          </div>
+          <div class="tab-actions">
+            <button onclick={() => void openNewTab("left", "無題", null, "")} title="新規タブ">
+              +
+            </button>
+            <button onclick={() => void handleOpenFile("left")} title="ファイルを開く">開く</button>
+          </div>
+        </div>
+        <div class="editor-host" bind:this={leftHost}>
+          {#if !activeTabId.left}
+            <div class="empty-pane">
+              <button onclick={() => void handleOpenFile("left")}>ファイルを開く…</button>
+            </div>
+          {/if}
+        </div>
+      </div>
+
+      <!-- Draggable Splitter -->
+      <div
+        class="splitter"
+        role="separator"
+        aria-orientation="vertical"
+        tabindex="-1"
+        onpointerdown={startSplitDrag}
+      ></div>
+
+      <!-- Right Pane -->
+      <div
+        class={["pane", activePane === "right" && "focused-pane"]}
+        style="flex: 1;"
+        role="region"
+        aria-label="Right pane"
+        onpointerdown={() => (activePane = "right")}
+      >
+        <div class="tab-bar">
+          <div class="tabs">
+            {#each tabs.filter((t) => t.pane === "right") as tab (tab.id)}
+              <div class={["tab", activeTabId.right === tab.id && "active"]}>
+                <button
+                  class="tab-title"
+                  onclick={() => selectTab("right", tab.id)}
+                  title={tab.path ?? tab.title}
+                >
+                  {tab.title}
+                </button>
+                <button
+                  class="tab-icon"
+                  onmousedown={(e) => handleMoveMouseDown(e, tab.id)}
+                  onclick={() => moveTabToOtherPane(tab.id)}
+                  title="左ペインへ移動"
+                >
+                  ⇄
+                </button>
+                <button
+                  class="tab-icon"
+                  onclick={() => closeTab("right", tab.id)}
+                  title="閉じる"
+                >
+                  ×
+                </button>
+              </div>
+            {/each}
+          </div>
+          <div class="tab-actions">
+            <button onclick={() => void openNewTab("right", "無題", null, "")} title="新規タブ">
+              +
+            </button>
+            <button onclick={() => void handleOpenFile("right")} title="ファイルを開く">開く</button>
+          </div>
+        </div>
+        <div class="editor-host" bind:this={rightHost}>
+          {#if !activeTabId.right}
+            <div class="empty-pane">
+              <button onclick={() => void handleOpenFile("right")}>ファイルを開く…</button>
+            </div>
+          {/if}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class={["status-bar", !connected && "disconnected"]}>
+    <div class="status-left">
+      <span class={["dot", connected && "on"]}></span>
+      <span>
+        {#if connected}
+          サイドカー: 接続済み{#if coreVersion}（core v{coreVersion}）{/if}
+        {:else}
+          サイドカー: 未接続{#if statusDetail}（{statusDetail}）{/if}
+        {/if}
+      </span>
+      <span class="sep">|</span>
+      <span title={activeTab?.path ?? ""}>{activeTab ? activeTab.title : "ファイルなし"}</span>
+      <span class="sep">|</span>
+      <span>{activeTab ? activeTab.language : "-"}</span>
+      <span class="sep">|</span>
+      <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
+      {#if moveInfo}
+        <span class="sep">|</span>
+        <span class="move-info">{moveInfo}</span>
+      {/if}
+      {#if errorMessage}
+        <span class="sep">|</span>
+        <span class="error-text">{errorMessage}</span>
+      {/if}
+    </div>
+    <button class="harness-toggle" onclick={onOpenHarness}>計測ハーネス</button>
+  </footer>
+</div>
+
+<style>
+  .product-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+  }
+
+  .product-shell.dragging {
+    user-select: none;
+    cursor: col-resize;
+  }
+
+  .main-area {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+
+  .sidebar {
+    width: 210px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid #8884;
+  }
+
+  .sidebar-header {
+    padding: 6px 10px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    opacity: 0.7;
+    border-bottom: 1px solid #8883;
+  }
+
+  .sidebar-body {
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .open-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .placeholder {
+    margin: 0;
+    font-size: 12px;
+    opacity: 0.65;
+    line-height: 1.5;
+  }
+
+  .workspace {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+
+  .pane {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .tab-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid #8884;
+    background: #8881;
+    min-height: 30px;
+  }
+
+  .tabs {
+    display: flex;
+    overflow-x: auto;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px 2px 8px;
+    border-right: 1px solid #8883;
+    opacity: 0.75;
+    white-space: nowrap;
+  }
+
+  .tab.active {
+    opacity: 1;
+    border-bottom: 2px solid #3b82f6;
+  }
+
+  .tab button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 4px;
+  }
+
+  .tab-icon {
+    opacity: 0.7;
+  }
+
+  .tab-icon:hover {
+    opacity: 1;
+  }
+
+  .tab-actions {
+    display: flex;
+    gap: 2px;
+    padding: 0 4px;
+    flex-shrink: 0;
+  }
+
+  .tab-actions button {
+    font-size: 11px;
+    padding: 2px 6px;
+    cursor: pointer;
+  }
+
+  .editor-host {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .editor-host :global(.cm-editor) {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+  }
+
+  .editor-host :global(.cm-editor.cm-tab-hidden) {
+    display: none !important;
+  }
+
+  .empty-pane {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    opacity: 0.7;
+  }
+
+  .splitter {
+    width: 5px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: #8882;
+  }
+
+  .splitter:hover {
+    background: #3b82f688;
+  }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 10px;
+    font-size: 12px;
+    border-top: 1px solid #8884;
+  }
+
+  .status-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .status-bar.disconnected {
+    color: #c2410c;
+  }
+
+  .sep {
+    opacity: 0.4;
+  }
+
+  .move-info {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    opacity: 0.85;
+  }
+
+  .error-text {
+    color: #dc2626;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #dc2626;
+    flex-shrink: 0;
+  }
+
+  .dot.on {
+    background: #16a34a;
+  }
+
+  .harness-toggle {
+    font-size: 11px;
+    padding: 2px 8px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+</style>
