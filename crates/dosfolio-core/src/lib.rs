@@ -2,6 +2,7 @@
 
 pub mod editorconfig;
 pub mod fs_io;
+pub mod image_policy;
 pub mod markdown;
 pub mod search;
 pub mod session;
@@ -243,7 +244,26 @@ where
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(Path::new);
-            match fs_io::read_local_image(Path::new(path_str), doc_path, ws_root) {
+            let session_dirs: Vec<String> = req
+                .params
+                .get("sessionAllowedDirs")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let mut extra_dirs = image_policy::allowed_local_dirs_for(ws_root);
+            for d in session_dirs {
+                if let Ok(canon) = std::fs::canonicalize(Path::new(&d))
+                    && canon.is_dir()
+                {
+                    extra_dirs.push(canon);
+                }
+            }
+            match fs_io::read_local_image_with_allowlist(
+                Path::new(path_str),
+                doc_path,
+                ws_root,
+                &extra_dirs,
+            ) {
                 Ok(result) => HandleOutcome {
                     response: Some(RpcResponse::ok(id, json!(result))),
                     should_exit: false,
@@ -252,6 +272,137 @@ where
                     response: Some(RpcResponse::err(id, -32000, msg)),
                     should_exit: false,
                 },
+            }
+        }
+        "check_remote_image" => {
+            let Some(url_str) = req.params.get("url").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `url`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let session_origins: Vec<String> = req
+                .params
+                .get("sessionAllowedOrigins")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let session_private: Vec<String> = req
+                .params
+                .get("sessionAllowPrivateOrigins")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let list = image_policy::load_allowlist();
+            let res = image_policy::check_remote_image_with(
+                &list,
+                url_str,
+                &session_origins,
+                &session_private,
+            );
+            HandleOutcome {
+                response: Some(RpcResponse::ok(id, json!(res))),
+                should_exit: false,
+            }
+        }
+        "allow_remote_image" => {
+            let Some(url_str) = req.params.get("url").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `url`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let include_subdomains = req
+                .params
+                .get("includeSubdomains")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let allow_private = req
+                .params
+                .get("allowPrivate")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            match image_policy::allow_remote_image_in(
+                &image_policy::allowlist_file_path(),
+                url_str,
+                include_subdomains,
+                allow_private,
+            ) {
+                Ok(list) => HandleOutcome {
+                    response: Some(RpcResponse::ok(
+                        id,
+                        json!({
+                            "path": image_policy::allowlist_file_path().to_string_lossy(),
+                            "allowlist": list,
+                        }),
+                    )),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
+        "allow_local_image_dir" => {
+            let Some(dir_str) = req.params.get("dirPath").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `dirPath`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let ws_root = req
+                .params
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            match image_policy::allow_local_image_dir_in(
+                &image_policy::allowlist_file_path(),
+                Path::new(dir_str),
+                ws_root,
+            ) {
+                Ok(list) => HandleOutcome {
+                    response: Some(RpcResponse::ok(
+                        id,
+                        json!({
+                            "path": image_policy::allowlist_file_path().to_string_lossy(),
+                            "allowlist": list,
+                        }),
+                    )),
+                    should_exit: false,
+                },
+                Err(msg) => HandleOutcome {
+                    response: Some(RpcResponse::err(id, -32000, msg)),
+                    should_exit: false,
+                },
+            }
+        }
+        "get_image_allowlist" => {
+            let path = image_policy::allowlist_file_path();
+            let _ = image_policy::ensure_allowlist_file(&path);
+            let list = image_policy::load_allowlist_from(&path);
+            HandleOutcome {
+                response: Some(RpcResponse::ok(
+                    id,
+                    json!({
+                        "path": path.to_string_lossy(),
+                        "allowlist": list,
+                    }),
+                )),
+                should_exit: false,
             }
         }
         "render_markdown" => {

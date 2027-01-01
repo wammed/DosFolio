@@ -4,6 +4,8 @@ const processStartMs = performance.now();
 const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
+const https = require("node:https");
 const path = require("node:path");
 const readline = require("node:readline");
 
@@ -580,7 +582,179 @@ ipcMain.handle("sidecar:read-local-image", async (_event, params) => {
     path: params.path,
     docPath: params.docPath ?? null,
     workspaceRoot: params.workspaceRoot ?? null,
+    sessionAllowedDirs: Array.isArray(params.sessionAllowedDirs) ? params.sessionAllowedDirs : [],
   });
+});
+
+ipcMain.handle("image:check-remote", async (_event, params) => {
+  if (!params || typeof params.url !== "string") {
+    throw new Error("url must be a string");
+  }
+  return rpcCall("check_remote_image", {
+    url: params.url,
+    sessionAllowedOrigins: Array.isArray(params.sessionAllowedOrigins)
+      ? params.sessionAllowedOrigins
+      : [],
+    sessionAllowPrivateOrigins: Array.isArray(params.sessionAllowPrivateOrigins)
+      ? params.sessionAllowPrivateOrigins
+      : [],
+  });
+});
+
+ipcMain.handle("image:allow-remote", async (_event, params) => {
+  if (!params || typeof params.url !== "string") {
+    throw new Error("url must be a string");
+  }
+  return rpcCall("allow_remote_image", {
+    url: params.url,
+    includeSubdomains: Boolean(params.includeSubdomains),
+    allowPrivate: Boolean(params.allowPrivate),
+  });
+});
+
+ipcMain.handle("image:allow-local-dir", async (_event, params) => {
+  if (!params || typeof params.dirPath !== "string" || params.dirPath.length === 0) {
+    throw new Error("dirPath must be a non-empty string");
+  }
+  return rpcCall("allow_local_image_dir", {
+    dirPath: params.dirPath,
+    workspaceRoot: params.workspaceRoot ?? null,
+  });
+});
+
+ipcMain.handle("image:get-allowlist", async () => {
+  return rpcCall("get_image_allowlist");
+});
+
+const REMOTE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const REMOTE_IMAGE_MAX_REDIRECTS = 5;
+
+function fetchSingleHttpGet(urlObj) {
+  const client = urlObj.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = client.request(
+      urlObj,
+      {
+        method: "GET",
+        headers: {}, // No Cookie, Authorization, Referer, or Origin (D28 / §10)
+        agent: false,
+        timeout: 10000,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          resolve({ redirect: res.headers.location });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(new Error(`HTTP ${status}`));
+          return;
+        }
+        const rawCt = String(res.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (!rawCt.startsWith("image/")) {
+          res.resume();
+          reject(new Error(`Disallowed content-type: ${rawCt || "none"}`));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        res.on("data", (chunk) => {
+          total += chunk.length;
+          if (total > REMOTE_IMAGE_MAX_BYTES) {
+            req.destroy(new Error("Image exceeds 10 MB limit"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const buf = Buffer.concat(chunks);
+          resolve({
+            mime: rawCt,
+            bytes: buf.length,
+            dataUrl: `data:${rawCt};base64,${buf.toString("base64")}`,
+          });
+        });
+        res.on("error", reject);
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("Request timed out")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+// Fetches an approved remote image in the main process with NO credentials/Referer
+// and re-checks allowlist + private-IP rules on every redirect hop (D28 / §10).
+ipcMain.handle("image:fetch-remote", async (_event, params) => {
+  if (!params || typeof params.url !== "string" || params.url.length === 0) {
+    return { ok: false, reason: "invalid_url", message: "URL is empty" };
+  }
+  const sessionAllowedOrigins = Array.isArray(params.sessionAllowedOrigins)
+    ? params.sessionAllowedOrigins
+    : [];
+  const sessionAllowPrivateOrigins = Array.isArray(params.sessionAllowPrivateOrigins)
+    ? params.sessionAllowPrivateOrigins
+    : [];
+
+  let currentUrl = params.url;
+  for (let hop = 0; hop <= REMOTE_IMAGE_MAX_REDIRECTS; hop++) {
+    let check;
+    try {
+      check = await rpcCall("check_remote_image", {
+        url: currentUrl,
+        sessionAllowedOrigins,
+        sessionAllowPrivateOrigins,
+      });
+    } catch (err) {
+      return { ok: false, reason: "check_failed", message: err.message };
+    }
+    if (!check.allowed) {
+      return {
+        ok: false,
+        reason: hop === 0 ? check.reason : "redirect_blocked",
+        origin: check.origin,
+        host: check.host,
+        isPrivate: check.isPrivate,
+        canIncludeSubdomains: check.canIncludeSubdomains,
+        subdomainBlockedReason: check.subdomainBlockedReason,
+        originListed: check.originListed,
+        redirectUrl: hop > 0 ? currentUrl : null,
+      };
+    }
+
+    let urlObj;
+    try {
+      urlObj = new URL(currentUrl);
+    } catch {
+      return { ok: false, reason: "invalid_url", message: "Invalid URL" };
+    }
+    if (urlObj.protocol !== "http:" && urlObj.protocol !== "https:") {
+      return { ok: false, reason: "invalid_url", message: `Disallowed protocol: ${urlObj.protocol}` };
+    }
+
+    try {
+      const outcome = await fetchSingleHttpGet(urlObj);
+      if (outcome.redirect) {
+        currentUrl = new URL(outcome.redirect, urlObj).toString();
+        continue;
+      }
+      return {
+        ok: true,
+        dataUrl: outcome.dataUrl,
+        mime: outcome.mime,
+        bytes: outcome.bytes,
+        finalOrigin: check.origin,
+      };
+    } catch (err) {
+      return { ok: false, reason: "fetch_error", message: err.message };
+    }
+  }
+  return { ok: false, reason: "too_many_redirects", message: "Too many redirects" };
 });
 
 ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {

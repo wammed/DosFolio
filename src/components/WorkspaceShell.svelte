@@ -964,6 +964,8 @@
         bytes,
         targetPath: doc.path,
         targetTitle: doc.title,
+        targetInstanceId:
+          tabs.find((t) => !t.isPreview && !t.isBinary && t.docId === doc.id)?.id ?? doc.id,
         targetClosed: Boolean(pTab.previewTargetClosed),
         editorLine: editorLineByDocId[doc.id] ?? 1,
       };
@@ -974,6 +976,7 @@
       bytes: cached ? cached.bytes : 0,
       targetPath: pTab.previewTargetPath ?? null,
       targetTitle: pTab.previewTargetTitle ?? null,
+      targetInstanceId: pTab.previewTargetDocId ?? null,
       targetClosed: Boolean(pTab.previewTargetClosed),
       editorLine: targetDocId ? (editorLineByDocId[targetDocId] ?? 1) : 1,
     };
@@ -1900,6 +1903,7 @@
               markdown={leftPreviewState.markdown}
               targetPath={leftPreviewState.targetPath}
               targetTitle={leftPreviewState.targetTitle}
+              targetInstanceId={leftPreviewState.targetInstanceId}
               targetClosed={leftPreviewState.targetClosed}
               follow={Boolean(leftActiveTab.previewFollow)}
               bytes={leftPreviewState.bytes}
@@ -2044,6 +2048,7 @@
               markdown={rightPreviewState.markdown}
               targetPath={rightPreviewState.targetPath}
               targetTitle={rightPreviewState.targetTitle}
+              targetInstanceId={rightPreviewState.targetInstanceId}
               targetClosed={rightPreviewState.targetClosed}
               follow={Boolean(rightActiveTab.previewFollow)}
               bytes={rightPreviewState.bytes}

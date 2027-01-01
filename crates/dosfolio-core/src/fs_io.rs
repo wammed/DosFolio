@@ -733,12 +733,22 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Reads a local image only if its canonical path resides within the workspace root
-/// or the active document's parent directory (D28 / §10 path-escape protection).
+/// Reads a local image only if its canonical path resides within the workspace root,
+/// the active document's parent directory, or an explicitly allowed local directory
+/// stored in user-owned `image_allowlist.toml` (D28 / §10 path-escape protection).
 pub fn read_local_image(
     raw_path: &Path,
     doc_path: Option<&Path>,
     workspace_root: Option<&Path>,
+) -> Result<LocalImageResult, String> {
+    read_local_image_with_allowlist(raw_path, doc_path, workspace_root, &[])
+}
+
+pub fn read_local_image_with_allowlist(
+    raw_path: &Path,
+    doc_path: Option<&Path>,
+    workspace_root: Option<&Path>,
+    extra_allowed_dirs: &[PathBuf],
 ) -> Result<LocalImageResult, String> {
     let candidate = if raw_path.is_absolute() {
         raw_path.to_path_buf()
@@ -771,10 +781,21 @@ pub fn read_local_image(
         allowed = true;
     }
     if !allowed {
-        return Err(
-            "outside_allowed_dir: image path is outside workspace and document directory"
-                .to_string(),
-        );
+        for dir in extra_allowed_dirs {
+            if let Ok(canon_extra) = fs::canonicalize(dir)
+                && resolved.starts_with(&canon_extra)
+            {
+                allowed = true;
+                break;
+            }
+        }
+    }
+    if !allowed {
+        let dir_hint = resolved
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return Err(format!("outside_allowed_dir:{dir_hint}"));
     }
 
     let mime = image_mime_for_path(&resolved)

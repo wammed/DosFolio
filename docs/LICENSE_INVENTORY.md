@@ -11,6 +11,7 @@ node scripts/generate-license-inventory.mjs
 
 - **Electron 同梱物**: Electron 本体は MIT だが、同梱される Chromium（BSD-3-Clause 他多数の第三者ライセンス）および FFmpeg（LGPL-2.1）を含む。バイナリ配布時は `LICENSE.electron.txt` と `LICENSES.chromium.html` を必ず同梱し、FFmpeg は差し替え可能な共有ライブラリ構成を崩さない。
 - **DOMPurify**: `Apache-2.0 / MPL-2.0` の二重ライセンス。DosFolio では **Apache-2.0 を選択**する。
+- **同梱データ — Public Suffix List** (`crates/dosfolio-core/assets/public_suffix_list.dat`): **MPL-2.0**（ファイル単位の弱コピーレフト）。出典: https://publicsuffix.org/list/public_suffix_list.dat / VERSION: `2026-12-23_14-22-00_UTC` / COMMIT: `fb7b2f6c14cfb03225337305b59adbc9a0fadc1e` / 取得日: `2027-01-01`（D28 サブドメイン一括許可の共有ドメイン判定に使用）。
 - **今後の追加依存**: Tree-sitter 文法・TextMate 文法・テーマ・フォント等を追加した際は本スクリプトを再実行し、出典・ライセンスを記録する。
 
 ## Rust 依存（Cargo.lock: 170件）

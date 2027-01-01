@@ -235,6 +235,35 @@ interface LocalImageResult {
   resolvedPath: string;
 }
 
+interface RemoteImageCheckResult {
+  allowed: boolean;
+  reason: string;
+  origin: string;
+  host: string;
+  isPrivate: boolean;
+  isPublicSuffix: boolean;
+  canIncludeSubdomains: boolean;
+  subdomainBlockedReason: string | null;
+  originListed: boolean;
+}
+
+interface RemoteImageFetchResult {
+  ok: boolean;
+  dataUrl?: string;
+  mime?: string;
+  bytes?: number;
+  finalOrigin?: string;
+  reason?: string;
+  message?: string;
+  origin?: string;
+  host?: string;
+  isPrivate?: boolean;
+  canIncludeSubdomains?: boolean;
+  subdomainBlockedReason?: string | null;
+  originListed?: boolean;
+  redirectUrl?: string | null;
+}
+
 interface DosFolioBridge {
   getSidecarStatus: () => Promise<SidecarStatus>;
   pingSidecar: () => Promise<string>;
@@ -279,7 +308,28 @@ interface DosFolioBridge {
     path: string;
     docPath?: string | null;
     workspaceRoot?: string | null;
+    sessionAllowedDirs?: string[];
   }) => Promise<LocalImageResult>;
+  checkRemoteImage: (params: {
+    url: string;
+    sessionAllowedOrigins?: string[];
+    sessionAllowPrivateOrigins?: string[];
+  }) => Promise<RemoteImageCheckResult>;
+  allowRemoteImage: (params: {
+    url: string;
+    includeSubdomains?: boolean;
+    allowPrivate?: boolean;
+  }) => Promise<{ path: string; allowlist: unknown }>;
+  allowLocalImageDir: (params: {
+    dirPath: string;
+    workspaceRoot?: string | null;
+  }) => Promise<{ path: string; allowlist: unknown }>;
+  getImageAllowlist: () => Promise<{ path: string; allowlist: unknown }>;
+  fetchRemoteImage: (params: {
+    url: string;
+    sessionAllowedOrigins?: string[];
+    sessionAllowPrivateOrigins?: string[];
+  }) => Promise<RemoteImageFetchResult>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;

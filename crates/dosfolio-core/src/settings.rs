@@ -988,6 +988,7 @@ pub fn compute_watch_fingerprint(
         file_stamp(&dir.join("keybindings.toml")),
         file_stamp(&dir.join("snippets.toml")),
         file_stamp(&dir.join("themes.toml")),
+        file_stamp(&dir.join("image_allowlist.toml")),
     ];
     if let Some(ws) = workspace_root {
         parts.push(file_stamp(&ws.join(".dosfolio.toml")));

@@ -29,6 +29,11 @@ contextBridge.exposeInMainWorld("dosfolio", {
   openExternalPath: (filePath) => ipcRenderer.invoke("shell:open-external-path", filePath),
   openExternalUrl: (rawUrl) => ipcRenderer.invoke("shell:open-external-url", rawUrl),
   readLocalImage: (params) => ipcRenderer.invoke("sidecar:read-local-image", params),
+  checkRemoteImage: (params) => ipcRenderer.invoke("image:check-remote", params),
+  allowRemoteImage: (params) => ipcRenderer.invoke("image:allow-remote", params),
+  allowLocalImageDir: (params) => ipcRenderer.invoke("image:allow-local-dir", params),
+  getImageAllowlist: () => ipcRenderer.invoke("image:get-allowlist"),
+  fetchRemoteImage: (params) => ipcRenderer.invoke("image:fetch-remote", params),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
   onSidecarStatus: (callback) => {
     const listener = (_event, status) => callback(status);

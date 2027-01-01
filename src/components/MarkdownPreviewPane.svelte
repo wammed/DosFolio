@@ -15,6 +15,7 @@
     markdown: string;
     targetPath: string | null;
     targetTitle: string | null;
+    targetInstanceId?: string | null;
     targetClosed: boolean;
     follow: boolean;
     bytes: number;
@@ -30,6 +31,7 @@
     markdown,
     targetPath,
     targetTitle,
+    targetInstanceId = null,
     targetClosed,
     follow,
     bytes,
@@ -55,11 +57,59 @@
   let rendering = $state(false);
   let needsManualRefresh = $state(false);
 
+  // [Step 1.6 chunk 2 / D28] Image approval state (per-document session only for allow-once & deny).
+  interface PendingImageItem {
+    key: string; // origin (remote) or dirPath (local)
+    kind: "remote" | "local";
+    label: string; // origin or dir path
+    sampleUrl: string;
+    isPrivate: boolean;
+    originListed: boolean;
+    redirectBlocked: boolean;
+    canIncludeSubdomains: boolean;
+    subdomainBlockedReason: string | null;
+    includeSubdomains: boolean;
+  }
+
+  let pendingImages = $state<PendingImageItem[]>([]);
+  let policyNotice = $state<string | null>(null);
+  const sessionAllowedOriginsByDoc = new Map<string, Set<string>>();
+  const sessionAllowPrivateByDoc = new Map<string, Set<string>>();
+  const sessionAllowedLocalDirsByDoc = new Map<string, Set<string>>();
+  const deniedKeysByDoc = new Map<string, Set<string>>();
+
   const overAutoLimit = $derived(bytes > AUTO_UPDATE_LIMIT_BYTES);
 
-  async function processImages(container: HTMLElement, docPath: string | null) {
+  function currentDocKey(): string {
+    return `${targetInstanceId ?? ""}|${targetPath ?? ""}|${targetTitle ?? ""}`;
+  }
+
+  function getOrCreateSet(map: Map<string, Set<string>>, key: string): Set<string> {
+    let s = map.get(key);
+    if (!s) {
+      s = new Set();
+      map.set(key, s);
+    }
+    return s;
+  }
+
+  function makePlaceholder(text: string, blockedKey?: string): HTMLSpanElement {
+    const el = document.createElement("span");
+    el.className = "df-img-placeholder";
+    if (blockedKey) el.setAttribute("data-blocked-key", blockedKey);
+    el.textContent = text;
+    return el;
+  }
+
+  async function processImages(container: HTMLElement, docPath: string | null, docKey: string) {
     const imgs = Array.from(container.querySelectorAll("img"));
     const bridge = window.dosfolio;
+    const sessionOrigins = Array.from(sessionAllowedOriginsByDoc.get(docKey) ?? []);
+    const sessionPrivate = Array.from(sessionAllowPrivateByDoc.get(docKey) ?? []);
+    const sessionLocalDirs = sessionAllowedLocalDirsByDoc.get(docKey) ?? new Set<string>();
+    const denied = deniedKeysByDoc.get(docKey) ?? new Set<string>();
+    const pendingMap = new Map<string, PendingImageItem>();
+
     for (const img of imgs) {
       if (img.hasAttribute("data-df-img-done")) continue;
       const rawSrc = (img.getAttribute("src") ?? "").trim();
@@ -70,21 +120,91 @@
         continue;
       }
 
-      if (isRemoteUrl(rawSrc)) {
-        // Chunk 1: remote images are always blocked and shown as placeholder (D28 chunk 2).
-        const placeholder = document.createElement("span");
-        placeholder.className = "df-img-placeholder";
-        placeholder.setAttribute("data-blocked-src", rawSrc);
-        placeholder.textContent = `[リモート画像（未許可）: ${rawSrc}]`;
-        img.replaceWith(placeholder);
-        continue;
-      }
-
       if (!bridge) {
         img.setAttribute("data-df-img-done", "skip");
         continue;
       }
 
+      if (isRemoteUrl(rawSrc)) {
+        const normalizedUrl = rawSrc.startsWith("//") ? `https:${rawSrc}` : rawSrc;
+        let check: RemoteImageCheckResult;
+        try {
+          check = await bridge.checkRemoteImage({
+            url: normalizedUrl,
+            sessionAllowedOrigins: sessionOrigins,
+            sessionAllowPrivateOrigins: sessionPrivate,
+          });
+        } catch {
+          img.replaceWith(makePlaceholder(`[リモート画像（検証失敗）: ${rawSrc}]`));
+          continue;
+        }
+
+        if (!check.allowed) {
+          const itemKey = check.origin || normalizedUrl;
+          if (!denied.has(itemKey) && check.reason !== "invalid_url" && !check.reason.startsWith("invalid_url:")) {
+            if (!pendingMap.has(itemKey)) {
+              pendingMap.set(itemKey, {
+                key: itemKey,
+                kind: "remote",
+                label: check.origin || normalizedUrl,
+                sampleUrl: normalizedUrl,
+                isPrivate: check.isPrivate,
+                originListed: check.originListed,
+                redirectBlocked: false,
+                canIncludeSubdomains: check.canIncludeSubdomains,
+                subdomainBlockedReason: check.subdomainBlockedReason,
+                includeSubdomains: false,
+              });
+            }
+          }
+          const label = check.isPrivate
+            ? `[プライベート/localhost 画像（ブロック中）: ${normalizedUrl}]`
+            : denied.has(itemKey)
+              ? `[リモート画像（拒否済み）: ${normalizedUrl}]`
+              : `[リモート画像（未許可）: ${normalizedUrl}]`;
+          img.replaceWith(makePlaceholder(label, itemKey));
+          continue;
+        }
+
+        // Approved -> fetch in main process (no cookies/Referer, per-hop redirect re-check)
+        const fetched = await bridge.fetchRemoteImage({
+          url: normalizedUrl,
+          sessionAllowedOrigins: sessionOrigins,
+          sessionAllowPrivateOrigins: sessionPrivate,
+        });
+        if (fetched.ok && fetched.dataUrl) {
+          img.setAttribute("src", fetched.dataUrl);
+          img.setAttribute("data-df-img-done", "remote");
+          continue;
+        }
+        if (fetched.reason === "redirect_blocked" && fetched.origin) {
+          const rKey = fetched.origin;
+          if (!denied.has(rKey) && !pendingMap.has(rKey)) {
+            pendingMap.set(rKey, {
+              key: rKey,
+              kind: "remote",
+              label: fetched.origin,
+              sampleUrl: fetched.redirectUrl || normalizedUrl,
+              isPrivate: Boolean(fetched.isPrivate),
+              originListed: Boolean(fetched.originListed),
+              redirectBlocked: true,
+              canIncludeSubdomains: Boolean(fetched.canIncludeSubdomains),
+              subdomainBlockedReason: fetched.subdomainBlockedReason ?? null,
+              includeSubdomains: false,
+            });
+          }
+          img.replaceWith(
+            makePlaceholder(`[リダイレクト先が未許可のためブロック: ${fetched.origin}]`, rKey),
+          );
+        } else {
+          img.replaceWith(
+            makePlaceholder(`[リモート画像取得失敗: ${fetched.message || fetched.reason || rawSrc}]`),
+          );
+        }
+        continue;
+      }
+
+      // Local image
       let localPath = rawSrc;
       if (rawSrc.startsWith("file://")) {
         try {
@@ -105,19 +225,87 @@
           path: localPath,
           docPath,
           workspaceRoot,
+          sessionAllowedDirs: Array.from(sessionLocalDirs),
         });
         img.setAttribute("src", res.dataUrl);
         img.setAttribute("data-df-img-done", "local");
       } catch (err) {
-        const placeholder = document.createElement("span");
-        placeholder.className = "df-img-placeholder";
         const msg = (err as Error).message;
-        placeholder.textContent = msg.includes("outside_allowed_dir")
-          ? `[ローカル画像（範囲外のため未許可）: ${rawSrc}]`
-          : `[画像を読めません: ${rawSrc}]`;
-        img.replaceWith(placeholder);
+        if (msg.includes("outside_allowed_dir:")) {
+          const dirHint = msg.slice(msg.indexOf("outside_allowed_dir:") + "outside_allowed_dir:".length).trim();
+          const itemKey = dirHint || localPath;
+          if (dirHint && !denied.has(itemKey) && !pendingMap.has(itemKey)) {
+            pendingMap.set(itemKey, {
+              key: itemKey,
+              kind: "local",
+              label: dirHint,
+              sampleUrl: localPath,
+              isPrivate: false,
+              originListed: false,
+              redirectBlocked: false,
+              canIncludeSubdomains: false,
+              subdomainBlockedReason: null,
+              includeSubdomains: false,
+            });
+          }
+          const label = denied.has(itemKey)
+            ? `[ローカル画像（拒否済み）: ${rawSrc}]`
+            : `[ローカル画像（範囲外のため未許可）: ${rawSrc}]`;
+          img.replaceWith(makePlaceholder(label, itemKey));
+        } else {
+          img.replaceWith(makePlaceholder(`[画像を読めません: ${rawSrc}]`));
+        }
       }
     }
+
+    pendingImages = Array.from(pendingMap.values());
+  }
+
+  async function handleApproveOnce(item: PendingImageItem) {
+    const docKey = currentDocKey();
+    policyNotice = null;
+    if (item.kind === "remote") {
+      if (item.isPrivate) {
+        getOrCreateSet(sessionAllowPrivateByDoc, docKey).add(item.key);
+      } else {
+        getOrCreateSet(sessionAllowedOriginsByDoc, docKey).add(item.key);
+      }
+    } else {
+      getOrCreateSet(sessionAllowedLocalDirsByDoc, docKey).add(item.key);
+    }
+    await renderNow(markdown, targetPath, true);
+  }
+
+  async function handleApproveAlways(item: PendingImageItem) {
+    const bridge = window.dosfolio;
+    if (!bridge) return;
+    policyNotice = null;
+    try {
+      if (item.kind === "remote") {
+        const res = await bridge.allowRemoteImage({
+          url: item.sampleUrl,
+          includeSubdomains: item.includeSubdomains && item.canIncludeSubdomains,
+          allowPrivate: item.isPrivate,
+        });
+        policyNotice = `許可リストへ登録しました: ${item.key} (${res.path})`;
+      } else {
+        const res = await bridge.allowLocalImageDir({
+          dirPath: item.label,
+          workspaceRoot,
+        });
+        policyNotice = `ローカル画像ディレクトリを登録しました: ${item.label} (${res.path})`;
+      }
+      await renderNow(markdown, targetPath, true);
+    } catch (err) {
+      policyNotice = `登録できませんでした: ${(err as Error).message}`;
+    }
+  }
+
+  function handleDenyImage(item: PendingImageItem) {
+    const docKey = currentDocKey();
+    getOrCreateSet(deniedKeysByDoc, docKey).add(item.key);
+    pendingImages = pendingImages.filter((p) => p.key !== item.key);
+    policyNotice = `この文書では拒否しました: ${item.label}`;
   }
 
   function applyScrollSync(line: number) {
@@ -151,7 +339,7 @@
       if (seq !== renderSeq || !contentEl || !renderer) return;
       await renderer.apply(res.html);
       if (seq !== renderSeq || !contentEl) return;
-      await processImages(contentEl, docPath);
+      await processImages(contentEl, docPath, currentDocKey());
       lastRenderedMarkdown = md;
       needsManualRefresh = false;
       const totalMs = performance.now() - t0;
@@ -324,6 +512,72 @@
     </div>
   {/if}
 
+  {#if policyNotice}
+    <div class="image-policy-notice" role="status">
+      <span>{policyNotice}</span>
+      <button class="policy-btn" onclick={() => (policyNotice = null)}>閉じる</button>
+    </div>
+  {/if}
+
+  {#if pendingImages.length > 0}
+    <div class="image-policy-banner" role="region" aria-label="画像読み込みの確認">
+      {#each pendingImages as item (item.key)}
+        <div class="policy-row">
+          <div class="policy-text">
+            <strong>
+              {#if item.isPrivate}
+                プライベート IP / localhost 画像（既定ブロック）
+              {:else if item.redirectBlocked}
+                リダイレクト先の未許可オリジン
+              {:else if item.kind === "remote"}
+                未許可のリモート画像
+              {:else}
+                ワークスペース外のローカル画像
+              {/if}
+            </strong>
+            <span class="policy-target">{item.label}</span>
+            {#if item.kind === "remote" && !item.isPrivate}
+              <label class="policy-check" title={item.subdomainBlockedReason ?? ""}>
+                <input
+                  type="checkbox"
+                  bind:checked={item.includeSubdomains}
+                  disabled={!item.canIncludeSubdomains}
+                />
+                サブドメインも含む
+                {#if !item.canIncludeSubdomains && item.subdomainBlockedReason}
+                  <span class="policy-warn">（{item.subdomainBlockedReason}）</span>
+                {/if}
+              </label>
+            {/if}
+          </div>
+          <div class="policy-actions">
+            <button
+              class="policy-btn"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => void handleApproveOnce(item)}
+            >
+              {item.isPrivate ? "今回だけ許可（プライベート）" : "今回だけ許可"}
+            </button>
+            <button
+              class="policy-btn primary"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => void handleApproveAlways(item)}
+            >
+              {item.isPrivate ? "常に許可（プライベート）" : "常に許可"}
+            </button>
+            <button
+              class="policy-btn"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => handleDenyImage(item)}
+            >
+              拒否
+            </button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -448,6 +702,86 @@
     background: var(--df-error-soft);
     color: var(--df-status-error);
     border-bottom: 1px solid var(--df-status-error);
+  }
+
+  .image-policy-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    font-size: 11px;
+    background: var(--df-accent-soft);
+    color: var(--df-color-main_text);
+    border-bottom: 1px solid var(--df-color-border);
+  }
+
+  .image-policy-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    font-size: 11px;
+    background: var(--df-warning-soft);
+    color: var(--df-color-main_text);
+    border-bottom: 1px solid var(--df-status-warning);
+    flex-shrink: 0;
+  }
+
+  .policy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+  }
+
+  .policy-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .policy-target {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--df-color-sub_text);
+    word-break: break-all;
+  }
+
+  .policy-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--df-color-sub_text);
+  }
+
+  .policy-warn {
+    color: var(--df-status-warning);
+  }
+
+  .policy-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .policy-btn {
+    font-size: 10px;
+    padding: 2px 7px;
+    cursor: pointer;
+    background: var(--df-color-surface_raised);
+    color: var(--df-color-main_text);
+    border: 1px solid var(--df-color-border);
+    border-radius: 3px;
+  }
+
+  .policy-btn.primary {
+    background: var(--df-color-accent);
+    color: var(--df-color-accent_text);
+    border-color: var(--df-color-accent);
   }
 
   .preview-scroll {
