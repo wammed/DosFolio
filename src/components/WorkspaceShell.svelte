@@ -46,6 +46,7 @@
   import FileTreeNode from "./FileTreeNode.svelte";
   import MarkdownPreviewPane from "./MarkdownPreviewPane.svelte";
   import QuickOpenModal from "./QuickOpenModal.svelte";
+  import UnsavedCloseModal from "./UnsavedCloseModal.svelte";
   import WELCOME_MARKDOWN from "../assets/welcome.md?raw";
 
   interface Props {
@@ -147,6 +148,14 @@
 
   // [Step 1.3 part 2] Context menu for tab lock / open locked in opposite pane
   let contextMenu = $state<{ tabId: string; x: number; y: number } | null>(null);
+  let pendingClose = $state<{
+    pane: PaneId;
+    tabId: string;
+    docId: string;
+    title: string;
+    hasPath: boolean;
+  } | null>(null);
+  let closingSaveBusy = $state(false);
   let transientBanner = $state<{ pane: PaneId; message: string } | null>(null);
   let transientBannerTimer: number | null = null;
   let watchTimer: number | null = null;
@@ -770,32 +779,30 @@
     }
   }
 
-  async function saveActiveTab(forceHardlink = false) {
+  async function saveDocumentById(docId: string, forceHardlink = false): Promise<boolean> {
     errorMessage = null;
-    const tab = getActiveTab(activePane);
-    if (!tab || tab.isBinary) return;
-    const doc = getDocument(tab.docId);
-    if (!doc) return;
+    const doc = getDocument(docId);
+    if (!doc) return false;
     if (!doc.path) {
       moveInfo = "Untitled tab has no file path (open a file to save)";
-      return;
+      return false;
     }
     const bridge = window.dosfolio;
     if (!bridge) {
       errorMessage = "preload bridge not connected";
-      return;
+      return false;
     }
     if (!forceHardlink) {
       if (doc.externalState === "deleted") {
         const recreate = window.confirm(
           `${doc.title} was deleted externally. Recreate it with the current buffer?`,
         );
-        if (!recreate) return;
+        if (!recreate) return false;
       } else if (doc.externalState === "modified" && doc.keepExternalOverride) {
         const overwrite = window.confirm(
           `${doc.title} was modified externally. Saving will overwrite those changes. Continue?`,
         );
-        if (!overwrite) return;
+        if (!overwrite) return false;
       }
     }
     const versionToSave = doc.version;
@@ -813,9 +820,9 @@
           `This file has ${res.hardlinkCount} hard links. Atomic save will break the link. Continue?`,
         );
         if (ok) {
-          await saveActiveTab(true);
+          return await saveDocumentById(docId, true);
         }
-        return;
+        return false;
       }
       if (res.saved) {
         markDocumentSaved(doc.id, versionToSave, res.hardlinkCount, res.bytes, res.mtimeMs, res.inode);
@@ -825,10 +832,20 @@
         if (isSettingsFilePath(doc.path)) {
           void reloadSettings("save", resolveConfigFileKey(doc.path, configPaths));
         }
+        return true;
       }
+      return false;
     } catch (err) {
       errorMessage = (err as Error).message;
+      return false;
     }
+  }
+
+  async function saveActiveTab(forceHardlink = false): Promise<boolean> {
+    errorMessage = null;
+    const tab = getActiveTab(activePane);
+    if (!tab || tab.isBinary) return false;
+    return saveDocumentById(tab.docId, forceHardlink);
   }
 
   async function handleOpenFile(pane: PaneId = activePane) {
@@ -1084,6 +1101,7 @@
   }
 
   function handleGlobalKeydown(event: KeyboardEvent) {
+    if (pendingClose) return;
     const cmd = matchCommandFromKeyEvent(event, keybindingOverrides);
     if (!cmd) return;
     event.preventDefault();
@@ -1098,6 +1116,75 @@
     if (cm) {
       cm.focus();
       updateCursorFromView(cm);
+    }
+  }
+
+  function refocusActiveEditor() {
+    const currentId = activeTabId[activePane];
+    if (!currentId) return;
+    const cm = viewMap.get(currentId);
+    if (cm) {
+      cm.focus();
+      updateCursorFromView(cm);
+    }
+  }
+
+  function requestCloseTab(pane: PaneId, tabId: string) {
+    if (pendingClose) return;
+    const closingTab = tabs.find((t) => t.id === tabId);
+    if (!closingTab) return;
+    if (!closingTab.isPreview && !closingTab.isBinary && isDocumentDirty(closingTab.docId)) {
+      const hasOtherView = tabs.some(
+        (t) =>
+          t.id !== closingTab.id &&
+          !t.isPreview &&
+          !t.isBinary &&
+          t.docId === closingTab.docId,
+      );
+      if (!hasOtherView) {
+        const doc = getDocument(closingTab.docId);
+        pendingClose = {
+          pane,
+          tabId,
+          docId: closingTab.docId,
+          title: doc?.title ?? closingTab.title,
+          hasPath: Boolean(doc?.path),
+        };
+        return;
+      }
+    }
+    closeTab(pane, tabId);
+  }
+
+  function cancelPendingClose() {
+    if (closingSaveBusy) return;
+    pendingClose = null;
+    refocusActiveEditor();
+  }
+
+  function confirmDiscardPendingClose() {
+    if (closingSaveBusy || !pendingClose) return;
+    const target = pendingClose;
+    pendingClose = null;
+    void window.dosfolio?.removeRecovery(target.docId);
+    closeTab(target.pane, target.tabId);
+  }
+
+  async function confirmSavePendingClose() {
+    if (closingSaveBusy || !pendingClose) return;
+    const target = pendingClose;
+    if (!target.hasPath) return;
+    closingSaveBusy = true;
+    try {
+      const saved = await saveDocumentById(target.docId);
+      pendingClose = null;
+      if (saved) {
+        closeTab(target.pane, target.tabId);
+      } else {
+        refocusActiveEditor();
+      }
+    } finally {
+      closingSaveBusy = false;
     }
   }
 
@@ -1861,8 +1948,11 @@
                   onclick={() => selectTab("left", tab.id)}
                   title={tab.isPreview ? (tab.previewTargetPath ?? tab.previewTargetTitle ?? tab.title) : (tab.path ?? tab.title)}
                 >
-                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}Preview{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
+                  {#if tab.isPreview}Preview{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
                 </button>
+                {#if tab.dirty}
+                  <span class="badge badge-unsaved">Unsaved</span>
+                {/if}
                 {#if tab.isPreview}
                   <button
                     class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
@@ -1891,7 +1981,7 @@
                 </button>
                 <button
                   class="tab-icon"
-                  onclick={() => closeTab("left", tab.id)}
+                  onclick={() => requestCloseTab("left", tab.id)}
                   title="Close tab"
                 >
                   ×
@@ -2026,8 +2116,11 @@
                   onclick={() => selectTab("right", tab.id)}
                   title={tab.isPreview ? (tab.previewTargetPath ?? tab.previewTargetTitle ?? tab.title) : (tab.path ?? tab.title)}
                 >
-                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}Preview{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
+                  {#if tab.isPreview}Preview{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
                 </button>
+                {#if tab.dirty}
+                  <span class="badge badge-unsaved">Unsaved</span>
+                {/if}
                 {#if tab.isPreview}
                   <button
                     class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
@@ -2056,7 +2149,7 @@
                 </button>
                 <button
                   class="tab-icon"
-                  onclick={() => closeTab("right", tab.id)}
+                  onclick={() => requestCloseTab("right", tab.id)}
                   title="Close tab"
                 >
                   ×
@@ -2228,6 +2321,16 @@
   {indexedCount}
   onSelect={(p) => void openFileByPath(p, activePane)}
   onClose={() => (quickOpenVisible = false)}
+/>
+
+<UnsavedCloseModal
+  open={pendingClose !== null}
+  title={pendingClose?.title ?? ""}
+  hasPath={pendingClose?.hasPath ?? false}
+  saving={closingSaveBusy}
+  onSave={() => void confirmSavePendingClose()}
+  onDiscard={confirmDiscardPendingClose}
+  onCancel={cancelPendingClose}
 />
 
 {#if contextMenu && ctxTab}
@@ -2498,12 +2601,6 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
-  .dirty-dot {
-    color: var(--df-status-warning);
-    margin-right: 4px;
-    font-size: 10px;
-  }
-
   .lock-icon {
     font-size: 11px;
     padding: 0 2px;
@@ -2515,6 +2612,11 @@
     border-radius: 3px;
     margin-left: 2px;
     font-weight: 600;
+  }
+
+  .badge-unsaved {
+    background: var(--df-warning-soft);
+    color: var(--df-status-warning);
   }
 
   .badge-modified {
