@@ -9,6 +9,15 @@
   import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
   import { isMarkdownFile } from "../lib/previewUtils";
   import {
+    GLOBAL_CONFIG_FILES,
+    flattenDiagnostics,
+    formatDiagnostic,
+    formatOtherFilesSummary,
+    mergeDiagnosticsByFile,
+    resolveConfigFileKey,
+    type DiagnosticsByFile,
+  } from "../lib/settingsDiagnostics";
+  import {
     applyThemeCssVars,
     buildCodeMirrorThemeExtension,
     editorThemeCssVars,
@@ -128,8 +137,10 @@
   let lastAppliedThemeKey = "";
   let configPaths = $state<ConfigFilePaths | null>(null);
   let keybindingOverrides = $state<Record<string, string>>({});
-  let settingsErrors = $state<SettingsDiagnostic[]>([]);
-  let settingsWarnings = $state<SettingsDiagnostic[]>([]);
+  let settingsErrorsByFile = $state<DiagnosticsByFile>({});
+  let settingsWarningsByFile = $state<DiagnosticsByFile>({});
+  const settingsErrors = $derived(flattenDiagnostics(settingsErrorsByFile));
+  const settingsWarnings = $derived(flattenDiagnostics(settingsWarningsByFile));
   let settingsFingerprint = "";
   let settingsLoadedOnce = false;
 
@@ -254,11 +265,6 @@
     moveInfo = "現在の内容を保持しました（後の保存時に外部変更の上書きを確認します）";
   }
 
-  function formatDiagnostic(d: SettingsDiagnostic): string {
-    const loc = d.line ? `:${d.line}${d.column ? `:${d.column}` : ""}` : "";
-    return `${d.file}${loc}: ${d.message}`;
-  }
-
   function settingsKey(s: SettingsValues): string {
     return `${s.tabSize}|${s.insertSpaces}|${s.wordWrap}|${s.fontSize}|${s.fontFamily}`;
   }
@@ -304,7 +310,9 @@
 
   function isSettingsFilePath(filePath: string): boolean {
     const name = baseName(filePath);
-    if (name === ".dosfolio.toml" || name === ".editorconfig") return true;
+    if (name === ".dosfolio.toml" || name === ".editorconfig" || name === "image_allowlist.toml") {
+      return true;
+    }
     if (!configPaths) return false;
     return (
       filePath === configPaths.config ||
@@ -350,7 +358,10 @@
     }
   }
 
-  async function reloadSettings(reason: "init" | "save" | "poll" | "workspace" = "init") {
+  async function reloadSettings(
+    reason: "init" | "save" | "poll" | "workspace" = "init",
+    savedFileKey: string | null = null,
+  ) {
     const bridge = window.dosfolio;
     if (!bridge || !connected) return;
     const currentTab = getActiveTab(activePane);
@@ -359,8 +370,14 @@
       const res = await bridge.loadSettings({ workspaceRoot, activeFilePath });
       configPaths = res.paths;
       settingsFingerprint = res.watchFingerprint;
-      settingsErrors = res.errors;
-      settingsWarnings = res.warnings;
+      const checkedFiles: string[] = [...GLOBAL_CONFIG_FILES];
+      if (workspaceRoot) checkedFiles.push(".dosfolio.toml");
+      settingsErrorsByFile = mergeDiagnosticsByFile(settingsErrorsByFile, res.errors, checkedFiles);
+      settingsWarningsByFile = mergeDiagnosticsByFile(
+        settingsWarningsByFile,
+        res.warnings,
+        checkedFiles,
+      );
       keybindingOverrides = res.keybindings ?? {};
 
       // Apply theme only when valid; otherwise keep the previously active valid theme (D35)
@@ -381,7 +398,17 @@
             applySettingsToView(t.id, res.effective);
           }
         }
-        if (reason === "save" || reason === "poll") {
+        if (reason === "save" && savedFileKey) {
+          const fileErrs = settingsErrorsByFile[savedFileKey] ?? [];
+          const fileWarns = settingsWarningsByFile[savedFileKey] ?? [];
+          if (fileErrs.length > 0) {
+            showTransientWarning(activePane, `[${savedFileKey}] ${formatDiagnostic(fileErrs[0])}`);
+          } else if (fileWarns.length > 0) {
+            showTransientWarning(activePane, `[${savedFileKey}] ${formatDiagnostic(fileWarns[0])}`);
+          } else {
+            moveInfo = `${savedFileKey} をリロードしました`;
+          }
+        } else if (reason === "save" || reason === "poll") {
           if (!res.themeValid && res.errors.length > 0) {
             showTransientWarning(
               activePane,
@@ -795,7 +822,7 @@
         void bridge.removeRecovery(doc.id);
         moveInfo = `保存しました (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()}B)`;
         if (isSettingsFilePath(doc.path)) {
-          void reloadSettings("save");
+          void reloadSettings("save", resolveConfigFileKey(doc.path, configPaths));
         }
       }
     } catch (err) {
@@ -1260,6 +1287,31 @@
   const activeDoc = $derived(activeTab && !activeTab.isBinary ? getDocument(activeTab.docId) : undefined);
   const leftActiveTab = $derived(getActiveTab("left"));
   const rightActiveTab = $derived(getActiveTab("right"));
+  const leftSettingsFileKey = $derived(
+    leftActiveTab && !leftActiveTab.isBinary && !leftActiveTab.isPreview
+      ? resolveConfigFileKey(leftActiveTab.path, configPaths)
+      : null,
+  );
+  const rightSettingsFileKey = $derived(
+    rightActiveTab && !rightActiveTab.isBinary && !rightActiveTab.isPreview
+      ? resolveConfigFileKey(rightActiveTab.path, configPaths)
+      : null,
+  );
+  function buildSettingsDiagBanner(fileKey: string | null) {
+    if (!fileKey) return null;
+    const errs = settingsErrorsByFile[fileKey] ?? [];
+    const warns = settingsWarningsByFile[fileKey] ?? [];
+    const otherSummary = formatOtherFilesSummary(
+      settingsErrorsByFile,
+      settingsWarningsByFile,
+      fileKey,
+    );
+    if (errs.length === 0 && warns.length === 0 && !otherSummary) return null;
+    return { fileKey, errs, warns, otherSummary };
+  }
+
+  const leftDiagBanner = $derived(buildSettingsDiagBanner(leftSettingsFileKey));
+  const rightDiagBanner = $derived(buildSettingsDiagBanner(rightSettingsFileKey));
   const leftPreviewState = $derived(
     leftActiveTab?.isPreview ? getPreviewRenderState(leftActiveTab) : null,
   );
@@ -1888,6 +1940,26 @@
             </div>
           </div>
         {/if}
+        {#if leftDiagBanner}
+          <div
+            class={["settings-diag-banner", leftDiagBanner.errs.length > 0 && "has-error"]}
+            role="status"
+          >
+            <div class="diag-primary">
+              <span class="diag-scope">[{leftDiagBanner.fileKey}]</span>
+              {#if leftDiagBanner.errs.length > 0}
+                <span>エラー {leftDiagBanner.errs.length}件: {formatDiagnostic(leftDiagBanner.errs[0])}</span>
+              {:else if leftDiagBanner.warns.length > 0}
+                <span>警告 {leftDiagBanner.warns.length}件: {formatDiagnostic(leftDiagBanner.warns[0])}</span>
+              {:else}
+                <span class="diag-ok">このファイルの警告・エラーなし</span>
+              {/if}
+            </div>
+            {#if leftDiagBanner.otherSummary}
+              <span class="diag-other">他ファイル: {leftDiagBanner.otherSummary}</span>
+            {/if}
+          </div>
+        {/if}
         {#if activePane === "left" && transientBanner?.pane === "left"}
           <div class="transient-banner" role="status">
             <span>{transientBanner.message}</span>
@@ -2033,6 +2105,26 @@
             </div>
           </div>
         {/if}
+        {#if rightDiagBanner}
+          <div
+            class={["settings-diag-banner", rightDiagBanner.errs.length > 0 && "has-error"]}
+            role="status"
+          >
+            <div class="diag-primary">
+              <span class="diag-scope">[{rightDiagBanner.fileKey}]</span>
+              {#if rightDiagBanner.errs.length > 0}
+                <span>エラー {rightDiagBanner.errs.length}件: {formatDiagnostic(rightDiagBanner.errs[0])}</span>
+              {:else if rightDiagBanner.warns.length > 0}
+                <span>警告 {rightDiagBanner.warns.length}件: {formatDiagnostic(rightDiagBanner.warns[0])}</span>
+              {:else}
+                <span class="diag-ok">このファイルの警告・エラーなし</span>
+              {/if}
+            </div>
+            {#if rightDiagBanner.otherSummary}
+              <span class="diag-other">他ファイル: {rightDiagBanner.otherSummary}</span>
+            {/if}
+          </div>
+        {/if}
         {#if activePane === "right" && transientBanner?.pane === "right"}
           <div class="transient-banner" role="status">
             <span>{transientBanner.message}</span>
@@ -2107,21 +2199,19 @@
           保存
         </button>
       {/if}
-      {#if settingsErrors.length > 0}
+      {#if settingsErrors.length > 0 || settingsWarnings.length > 0}
         <span class="sep">|</span>
         <span
-          class="error-text"
-          title={settingsErrors.map(formatDiagnostic).join("\n")}
+          class={["badge", settingsErrors.length > 0 ? "badge-deleted" : "badge-modified"]}
+          title={[...settingsErrors, ...settingsWarnings].map(formatDiagnostic).join("\n")}
         >
-          設定エラー: {formatDiagnostic(settingsErrors[0])}
-        </span>
-      {:else if settingsWarnings.length > 0}
-        <span class="sep">|</span>
-        <span
-          class="badge badge-modified"
-          title={settingsWarnings.map(formatDiagnostic).join("\n")}
-        >
-          設定警告 {settingsWarnings.length}件
+          {#if settingsErrors.length > 0 && settingsWarnings.length > 0}
+            設定エラー {settingsErrors.length}件 / 警告 {settingsWarnings.length}件
+          {:else if settingsErrors.length > 0}
+            設定エラー {settingsErrors.length}件
+          {:else}
+            設定警告 {settingsWarnings.length}件
+          {/if}
         </span>
       {/if}
       {#if moveInfo}
@@ -2479,6 +2569,46 @@
     font-size: 12px;
     background: var(--df-warning-soft);
     border-bottom: 1px solid var(--df-status-warning);
+  }
+
+  .settings-diag-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 10px;
+    padding: 4px 12px;
+    font-size: 11px;
+    background: var(--df-warning-soft);
+    border-bottom: 1px solid var(--df-status-warning);
+    color: var(--df-color-main_text);
+  }
+
+  .settings-diag-banner.has-error {
+    background: var(--df-error-soft);
+    border-bottom-color: var(--df-status-error);
+  }
+
+  .diag-primary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .diag-scope {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 600;
+  }
+
+  .diag-ok {
+    color: var(--df-color-sub_text);
+  }
+
+  .diag-other {
+    font-size: 10px;
+    color: var(--df-color-sub_text);
+    white-space: nowrap;
   }
 
   .transient-banner {

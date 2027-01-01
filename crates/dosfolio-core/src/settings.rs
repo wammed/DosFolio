@@ -1139,6 +1139,10 @@ pub fn load_settings_from(
     errors.extend(loaded_themes.errors);
     warnings.extend(loaded_themes.warnings);
 
+    let allowlist_diags =
+        crate::image_policy::validate_allowlist_diagnostics(&dir.join("image_allowlist.toml"));
+    errors.extend(allowlist_diags);
+
     let watch_fingerprint = compute_watch_fingerprint(dir, workspace_root, active_file);
 
     LoadSettingsResult {

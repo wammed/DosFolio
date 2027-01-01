@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
-use crate::settings::config_dir;
+use crate::settings::{SettingsDiagnostic, config_dir};
 
 pub const IMAGE_ALLOWLIST_SCHEMA_VERSION: i64 = 1;
 const PSL_DATA: &str = include_str!("../assets/public_suffix_list.dat");
@@ -340,6 +340,63 @@ pub fn load_allowlist_from(path: &Path) -> ImageAllowlist {
     }
 
     out
+}
+
+/// Validates `image_allowlist.toml` and returns diagnostics attributed to that file.
+/// Does not weaken fail-closed loading (`load_allowlist_from` still returns empty on parse error).
+pub fn validate_allowlist_diagnostics(path: &Path) -> Vec<SettingsDiagnostic> {
+    let mut diags = Vec::new();
+    let label = "image_allowlist.toml";
+    if !path.is_file() {
+        return diags;
+    }
+    let text = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            diags.push(SettingsDiagnostic {
+                file: label.to_string(),
+                line: None,
+                column: None,
+                kind: "io".to_string(),
+                message: format!("読み込み失敗: {e}"),
+            });
+            return diags;
+        }
+    };
+    let doc = match text.parse::<DocumentMut>() {
+        Ok(d) => d,
+        Err(err) => {
+            let (line, column) = if let Some(span) = err.span() {
+                let clamped = span.start.min(text.len());
+                let mut l = 1usize;
+                let mut c = 1usize;
+                for ch in text[..clamped].chars() {
+                    if ch == '\n' {
+                        l += 1;
+                        c = 1;
+                    } else {
+                        c += 1;
+                    }
+                }
+                (Some(l), Some(c))
+            } else {
+                (None, None)
+            };
+            diags.push(SettingsDiagnostic {
+                file: label.to_string(),
+                line,
+                column,
+                kind: "parse".to_string(),
+                message: format!(
+                    "構文エラーのため安全側に倒して全画像を未許可扱いにしています: {}",
+                    err.message()
+                ),
+            });
+            return diags;
+        }
+    };
+    let _ = doc;
+    diags
 }
 
 pub fn load_allowlist() -> ImageAllowlist {
@@ -726,6 +783,22 @@ mod tests {
         assert!(is_private_or_localhost("172.16.0.1"));
         assert!(is_private_or_localhost("[::1]"));
         assert!(!is_private_or_localhost("93.184.216.34"));
+    }
+
+    #[test]
+    fn reports_parse_error_for_invalid_allowlist_while_failing_closed() {
+        let path = unique_file("bad_toml");
+        fs::write(
+            &path,
+            "schema_version = 1\n[[remote]\norigin = \"https://example.com\"\n",
+        )
+        .unwrap();
+        let diags = validate_allowlist_diagnostics(&path);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].file, "image_allowlist.toml");
+        assert_eq!(diags[0].line, Some(2));
+        assert!(load_allowlist_from(&path).remote.is_empty());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
