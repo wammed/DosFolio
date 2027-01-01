@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import dosfolioIconUrl from "../../images/dosfolio-icon.svg?inline";
   import { PreviewRenderer } from "../spike/preview";
   import {
     findPreviewBlockForLine,
@@ -117,6 +118,18 @@
 
       if (rawSrc.startsWith("data:")) {
         img.setAttribute("data-df-img-done", "data");
+        continue;
+      }
+
+      // Bundled app icon for the built-in Welcome.md page (stays within CSP img-src 'self' data:).
+      if (
+        !docPath &&
+        targetTitle === "Welcome.md" &&
+        (rawSrc === "dosfolio-icon.svg" || rawSrc === "./dosfolio-icon.svg")
+      ) {
+        img.setAttribute("src", dosfolioIconUrl);
+        img.classList.add("df-welcome-icon");
+        img.setAttribute("data-df-img-done", "bundled");
         continue;
       }
 
@@ -906,6 +919,13 @@
   .preview-body :global(img) {
     max-width: 100%;
     height: auto;
+  }
+
+  .preview-body :global(img.df-welcome-icon) {
+    width: 72px;
+    height: 72px;
+    display: block;
+    margin-bottom: 4px;
   }
 
   .preview-body :global(.df-img-placeholder) {

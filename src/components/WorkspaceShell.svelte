@@ -46,6 +46,7 @@
   import FileTreeNode from "./FileTreeNode.svelte";
   import MarkdownPreviewPane from "./MarkdownPreviewPane.svelte";
   import QuickOpenModal from "./QuickOpenModal.svelte";
+  import WELCOME_MARKDOWN from "../assets/welcome.md?raw";
 
   interface Props {
     connected: boolean;
@@ -1452,12 +1453,8 @@
     sessionInitStarted = true;
     const bridge = window.dosfolio;
     if (!bridge) {
-      await openNewTab(
-        "left",
-        "Welcome",
-        null,
-        "# DosFolio\n\nWelcome to DosFolio.\n",
-      );
+      await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
+      await openOrFocusPreview();
       return;
     }
 
@@ -1475,12 +1472,8 @@
         if (session && typeof session.leftRatio === "number") {
           leftRatio = Math.min(0.8, Math.max(0.2, session.leftRatio));
         }
-        await openNewTab(
-          "left",
-          "Welcome",
-          null,
-          "# DosFolio\n\nWelcome to DosFolio.\nOpen a folder or file from the sidebar or tab bar.\n\nTry editing, live preview, themes, and moving tabs across panes (⇄).\n",
-        );
+        await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
+        await openOrFocusPreview();
         sessionReady = true;
         return;
       }
@@ -1594,12 +1587,8 @@
       }
 
       if (restoredLeftIds.length === 0 && restoredRightIds.length === 0) {
-        await openNewTab(
-          "left",
-          "Welcome",
-          null,
-          "# DosFolio\n\nWelcome to DosFolio.\n",
-        );
+        await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
+        await openOrFocusPreview();
       } else {
         // Mark pinned preview tabs whose target doc wasn't restored as closed (D21)
         tabs = tabs.map((t) => {
@@ -1633,12 +1622,8 @@
       }
       sessionReady = true;
     } catch {
-      await openNewTab(
-        "left",
-        "Welcome",
-        null,
-        "# DosFolio\n\nWelcome to DosFolio.\n",
-      );
+      await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
+      await openOrFocusPreview();
       sessionReady = true;
     }
   }

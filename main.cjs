@@ -308,8 +308,10 @@ function createWindow() {
     width: initialBounds.width,
     height: initialBounds.height,
   };
+  const appIconPath = path.join(__dirname, "images", "dosfolio-icon.png");
   mainWindow = new BrowserWindow({
     title: "DosFolio",
+    icon: fs.existsSync(appIconPath) ? appIconPath : undefined,
     ...initialBounds,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -765,6 +767,10 @@ ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {
 });
 
 app.whenReady().then(() => {
+  const dockIconPath = path.join(__dirname, "images", "dosfolio-icon.png");
+  if (process.platform === "darwin" && app.dock && fs.existsSync(dockIconPath)) {
+    app.dock.setIcon(dockIconPath);
+  }
   createWindow();
   startSidecar();
 
