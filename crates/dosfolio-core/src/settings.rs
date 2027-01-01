@@ -35,25 +35,25 @@ pub const KNOWN_COMMAND_IDS: &[&str] = &[
     "preview.toggleFollow",
 ];
 
-const DEFAULT_CONFIG_TOML: &str = r#"# DosFolio メイン設定ファイル (config.toml)
-# 保存すると再起動なしで即時リロードされます。
+const DEFAULT_CONFIG_TOML: &str = r#"# DosFolio main configuration file (config.toml)
+# Changes reload automatically on save without restarting.
 schema_version = 1
 
 [editor]
-# タブ幅 (1〜16)
+# Tab width (1-16)
 tab_size = 4
-# Tab キーでスペースを挿入するか (true: スペース / false: タブ)
+# Insert spaces when pressing Tab (true: spaces / false: tabs)
 insert_spaces = true
-# 行の折り返し (true: 折り返す / false: 横スクロール)
+# Wrap long lines (true: wrap / false: horizontal scroll)
 word_wrap = true
-# エディタフォントファミリ
+# Editor font family
 font_family = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Hiragino Kaku Gothic ProN", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace'
-# エディタフォントサイズ (8〜48)
+# Editor font size (8-48)
 font_size = 14
 
 [theme]
-# テーマ ID（固定プリセット 25個、またはユーザーテーマは "user:<id>"）
-# 固定プリセット例:
+# Theme ID (one of 25 built-in presets, or "user:<id>" for a user theme in themes.toml)
+# Built-in presets:
 #   Classic: porcelain, inkstone, sepia-archive, slate-standard, forest-ledger, burgundy
 #   Studio / Minimal: graphite, mist, ocean-slate, sakura-paper, sand
 #   Neon: neon-noir, magenta-pulse, laser-lime, electric-cyan, ultraviolet
@@ -62,22 +62,22 @@ font_size = 14
 name = "inkstone"
 
 [file]
-# 新規ファイルの既定改行コード ("LF" | "CRLF" | "CR")
+# Default line ending for new files ("LF" | "CRLF" | "CR")
 default_eol = "LF"
-# 新規ファイルの既定文字コード ("UTF-8" | "UTF-8-BOM" | "Shift_JIS" | "EUC-JP" | "UTF-16LE" | "UTF-16BE")
+# Default encoding for new files ("UTF-8" | "UTF-8-BOM" | "Shift_JIS" | "EUC-JP" | "UTF-16LE" | "UTF-16BE")
 default_encoding = "UTF-8"
 "#;
 
-const DEFAULT_KEYBINDINGS_TOML: &str = r#"# DosFolio キーバインド差分設定 (keybindings.toml)
-# コマンド ID に対するショートカット差分のみを記述します。
-# 未知のコマンド ID は警告を出して無視されます。
+const DEFAULT_KEYBINDINGS_TOML: &str = r#"# DosFolio keybinding overrides (keybindings.toml)
+# Define only shortcut overrides mapped to command IDs.
+# Unknown command IDs are ignored with a warning.
 #
-# 使用可能なコマンド ID:
+# Available command IDs:
 #   "workspace.openFolder", "workspace.refresh", "search.quickOpen",
 #   "file.open", "file.save", "settings.openConfig",
 #   "preview.toggle", "preview.toggleFollow"
 #
-# 例:
+# Example:
 # [bindings]
 # "settings.openConfig" = "Mod+,"
 schema_version = 1
@@ -88,14 +88,14 @@ schema_version = 1
 const DEFAULT_SNIPPETS_TOML: &str = include_str!("../assets/snippets.toml");
 
 const DEFAULT_THEMES_TOML: &str = "\
-# DosFolio ユーザーテーマ定義 (themes.toml)
-# D35: ユーザーテーマはすべてこの1ファイルへ記述します。
-# 色指定は #RGB / #RRGGBB / #RRGGBBAA のみ許可（rgb() / hsl() は不可）。
-# 未指定の項目は mode (\"dark\" | \"light\") に応じた中立テーマから自動補完されます。
-# extends 継承は許可されません（書かれていた場合は警告して無視）。
-# 既存ファイルがある場合は起動時に上書きされません。
+# DosFolio user theme definitions (themes.toml)
+# D35: Define all user themes in this single file.
+# Only #RGB / #RRGGBB / #RRGGBBAA hex colors are allowed (rgb() / hsl() are rejected).
+# Unspecified tokens fall back to the neutral palette for the theme mode (\"dark\" | \"light\").
+# `extends` inheritance is not permitted (ignored with a warning).
+# Existing files are never overwritten on startup.
 #
-# 例 (config.toml で name = \"user:midnight-desk\" として選択):
+# Example (select in config.toml with name = \"user:midnight-desk\"):
 # [themes.midnight-desk]
 # name = \"Midnight Desk\"
 # mode = \"dark\"
@@ -209,7 +209,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: Some(16),
             enum_values: None,
             default_value: Value::from(4),
-            description: "タブ幅（1〜16）",
+            description: "Tab width (1-16)",
             workspace_overridable: true,
         },
         SettingFieldSchema {
@@ -219,7 +219,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: None,
             enum_values: None,
             default_value: Value::from(true),
-            description: "Tab キーでスペースを挿入する",
+            description: "Insert spaces when pressing Tab",
             workspace_overridable: true,
         },
         SettingFieldSchema {
@@ -229,7 +229,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: None,
             enum_values: None,
             default_value: Value::from(true),
-            description: "長い行を折り返す",
+            description: "Wrap long lines",
             workspace_overridable: true,
         },
         SettingFieldSchema {
@@ -239,7 +239,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: None,
             enum_values: None,
             default_value: Value::from(DEFAULT_FONT_FAMILY),
-            description: "エディタのフォントファミリ",
+            description: "Editor font family",
             workspace_overridable: false,
         },
         SettingFieldSchema {
@@ -249,7 +249,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: Some(48),
             enum_values: None,
             default_value: Value::from(14),
-            description: "エディタのフォントサイズ（8〜48）",
+            description: "Editor font size (8-48)",
             workspace_overridable: false,
         },
         SettingFieldSchema {
@@ -259,7 +259,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: None,
             enum_values: None,
             default_value: Value::from("inkstone"),
-            description: "使用するテーマ ID",
+            description: "Active theme ID",
             workspace_overridable: false,
         },
         SettingFieldSchema {
@@ -269,7 +269,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
             max: None,
             enum_values: Some(vec!["LF", "CRLF", "CR"]),
             default_value: Value::from("LF"),
-            description: "新規ファイルの既定改行コード",
+            description: "Default line ending for new files",
             workspace_overridable: true,
         },
         SettingFieldSchema {
@@ -286,7 +286,7 @@ pub fn settings_schema() -> Vec<SettingFieldSchema> {
                 "UTF-16BE",
             ]),
             default_value: Value::from("UTF-8"),
-            description: "新規ファイルの既定文字コード",
+            description: "Default encoding for new files",
             workspace_overridable: true,
         },
     ]
@@ -318,7 +318,7 @@ pub fn config_paths_for(dir: &Path) -> ConfigFilePaths {
 
 /// Creates missing default config files under `dir`. Never overwrites existing files.
 pub fn ensure_default_config_in(dir: &Path) -> Result<ConfigFilePaths, String> {
-    fs::create_dir_all(dir).map_err(|e| format!("設定ディレクトリの作成に失敗しました: {e}"))?;
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create config directory: {e}"))?;
 
     let files = [
         ("config.toml", DEFAULT_CONFIG_TOML),
@@ -335,12 +335,12 @@ pub fn ensure_default_config_in(dir: &Path) -> Result<ConfigFilePaths, String> {
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
                 f.write_all(content.as_bytes())
-                    .map_err(|e| format!("{name} の書き込みに失敗しました: {e}"))?;
+                    .map_err(|e| format!("Failed to write {name}: {e}"))?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // Race-safe: never overwrite existing file.
             }
-            Err(e) => return Err(format!("{name} の作成に失敗しました: {e}")),
+            Err(e) => return Err(format!("Failed to create {name}: {e}")),
         }
     }
 
@@ -466,14 +466,14 @@ fn check_schema_version(
                 line,
                 column: col,
                 kind: "schema".to_string(),
-                message: format!("未知の schema_version ({v}) です。期待値: {expected}"),
+                message: format!("Unknown schema_version ({v}). Expected: {expected}"),
             }),
             None => errors.push(SettingsDiagnostic {
                 file: file_label.to_string(),
                 line,
                 column: col,
                 kind: "invalid_value".to_string(),
-                message: "schema_version は整数である必要があります".to_string(),
+                message: "schema_version must be an integer".to_string(),
             }),
         }
     } else {
@@ -482,7 +482,7 @@ fn check_schema_version(
             line: Some(1),
             column: Some(1),
             kind: "schema".to_string(),
-            message: format!("schema_version が未指定です（期待値: {expected}）"),
+            message: format!("Missing schema_version (expected: {expected})"),
         });
     }
 }
@@ -510,14 +510,11 @@ fn parse_settings_table(
                     (
                         "disabled",
                         format!(
-                            "実行／通信に関わるセクション [{top_key}] はワークスペース設定では無効化されました"
+                            "Section [{top_key}] involves execution/networking and is disabled in workspace settings"
                         ),
                     )
                 } else {
-                    (
-                        "unknown",
-                        format!("未知のセクション [{top_key}] を無視しました"),
-                    )
+                    ("unknown", format!("Ignored unknown section [{top_key}]"))
                 };
                 warnings.push(SettingsDiagnostic {
                     file: file_label.to_string(),
@@ -540,7 +537,7 @@ fn parse_settings_table(
                         column: col,
                         kind: "disabled".to_string(),
                         message: format!(
-                            "実行／通信に関わる項目 `{full_key}` はワークスペース設定では無効化されました"
+                            "Key `{full_key}` involves execution/networking and is disabled in workspace settings"
                         ),
                     });
                     continue;
@@ -552,7 +549,7 @@ fn parse_settings_table(
                         line,
                         column: col,
                         kind: "unknown".to_string(),
-                        message: format!("未知キー `{full_key}` を無視しました"),
+                        message: format!("Ignored unknown key `{full_key}`"),
                     });
                     continue;
                 };
@@ -564,7 +561,7 @@ fn parse_settings_table(
                         column: col,
                         kind: "disabled".to_string(),
                         message: format!(
-                            "項目 `{full_key}` はワークスペース設定では上書きできません（無効化）"
+                            "Key `{full_key}` cannot be overridden in workspace settings (disabled)"
                         ),
                     });
                     continue;
@@ -578,7 +575,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`editor.tab_size` は 1〜16 の整数である必要があります"
+                            message: "`editor.tab_size` must be an integer between 1 and 16"
                                 .to_string(),
                         }),
                     },
@@ -589,8 +586,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`editor.insert_spaces` は真偽値である必要があります"
-                                .to_string(),
+                            message: "`editor.insert_spaces` must be a boolean".to_string(),
                         }),
                     },
                     "editor.word_wrap" => match sub_item.as_bool() {
@@ -600,7 +596,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`editor.word_wrap` は真偽値である必要があります".to_string(),
+                            message: "`editor.word_wrap` must be a boolean".to_string(),
                         }),
                     },
                     "editor.font_family" => match sub_item.as_str() {
@@ -612,8 +608,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`editor.font_family` は空でない文字列である必要があります"
-                                .to_string(),
+                            message: "`editor.font_family` must be a non-empty string".to_string(),
                         }),
                     },
                     "editor.font_size" => match sub_item.as_integer() {
@@ -623,7 +618,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`editor.font_size` は 8〜48 の整数である必要があります"
+                            message: "`editor.font_size` must be an integer between 8 and 48"
                                 .to_string(),
                         }),
                     },
@@ -636,8 +631,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`theme.name` は空でない文字列である必要があります"
-                                .to_string(),
+                            message: "`theme.name` must be a non-empty string".to_string(),
                         }),
                     },
                     "file.default_eol" => match sub_item.as_str() {
@@ -649,7 +643,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`file.default_eol` は \"LF\" / \"CRLF\" / \"CR\" のいずれかである必要があります"
+                            message: "`file.default_eol` must be \"LF\", \"CRLF\", or \"CR\""
                                 .to_string(),
                         }),
                     },
@@ -657,7 +651,12 @@ fn parse_settings_table(
                         Some(s)
                             if matches!(
                                 s,
-                                "UTF-8" | "UTF-8-BOM" | "Shift_JIS" | "EUC-JP" | "UTF-16LE" | "UTF-16BE"
+                                "UTF-8"
+                                    | "UTF-8-BOM"
+                                    | "Shift_JIS"
+                                    | "EUC-JP"
+                                    | "UTF-16LE"
+                                    | "UTF-16BE"
                             ) =>
                         {
                             partial.default_encoding = Some(s.to_string())
@@ -667,7 +666,7 @@ fn parse_settings_table(
                             line,
                             column: col,
                             kind: "invalid_value".to_string(),
-                            message: "`file.default_encoding` が未対応の文字コードです".to_string(),
+                            message: "Unsupported encoding for `file.default_encoding`".to_string(),
                         }),
                     },
                     _ => {}
@@ -679,11 +678,11 @@ fn parse_settings_table(
                 (
                     "disabled",
                     format!(
-                        "実行／通信に関わる項目 `{top_key}` はワークスペース設定では無効化されました"
+                        "Key `{top_key}` involves execution/networking and is disabled in workspace settings"
                     ),
                 )
             } else {
-                ("unknown", format!("未知キー `{top_key}` を無視しました"))
+                ("unknown", format!("Ignored unknown key `{top_key}`"))
             };
             warnings.push(SettingsDiagnostic {
                 file: file_label.to_string(),
@@ -731,7 +730,7 @@ fn load_keybindings(
                 line,
                 column: col,
                 kind: "unknown".to_string(),
-                message: format!("未知キー `{top_key}` を無視しました"),
+                message: format!("Ignored unknown key `{top_key}`"),
             });
             continue;
         }
@@ -742,7 +741,7 @@ fn load_keybindings(
                 line,
                 column: col,
                 kind: "invalid_value".to_string(),
-                message: "[bindings] はテーブルである必要があります".to_string(),
+                message: "[bindings] must be a table".to_string(),
             });
             continue;
         };
@@ -754,7 +753,7 @@ fn load_keybindings(
                     line,
                     column: col,
                     kind: "unknown".to_string(),
-                    message: format!("未知のコマンド ID `{cmd_id}` を無視しました"),
+                    message: format!("Ignored unknown command ID `{cmd_id}`"),
                 });
                 continue;
             }
@@ -769,7 +768,7 @@ fn load_keybindings(
                         column: col,
                         kind: "invalid_value".to_string(),
                         message: format!(
-                            "コマンド `{cmd_id}` のキー指定は空でない文字列である必要があります"
+                            "Shortcut for command `{cmd_id}` must be a non-empty string"
                         ),
                     });
                 }
@@ -812,7 +811,7 @@ fn validate_snippets(
                 line,
                 column: col,
                 kind: "unknown".to_string(),
-                message: format!("未知キー `{top_key}` を無視しました"),
+                message: format!("Ignored unknown key `{top_key}`"),
             });
             continue;
         }
@@ -823,7 +822,7 @@ fn validate_snippets(
                 line,
                 column: col,
                 kind: "invalid_value".to_string(),
-                message: "[[snippets]] はテーブル配列である必要があります".to_string(),
+                message: "[[snippets]] must be an array of tables".to_string(),
             });
             continue;
         };
@@ -845,7 +844,7 @@ fn validate_snippets(
                             .map(|s| byte_offset_to_line_col(&text, s.start).1),
                         kind: "invalid_value".to_string(),
                         message: format!(
-                            "snippets[{idx}] に必須文字列フィールド `{req}` がありません"
+                            "snippets[{idx}] is missing required string field `{req}`"
                         ),
                     });
                     ok = false;
@@ -863,7 +862,7 @@ fn validate_snippets(
                         .span()
                         .map(|s| byte_offset_to_line_col(&text, s.start).1),
                     kind: "invalid_value".to_string(),
-                    message: format!("snippets[{idx}].expand は真偽値である必要があります"),
+                    message: format!("snippets[{idx}].expand must be a boolean"),
                 });
                 ok = false;
             }
@@ -879,7 +878,7 @@ fn validate_snippets(
                             .map(|s| byte_offset_to_line_col(&text, s.start).0),
                         column: None,
                         kind: "unknown".to_string(),
-                        message: format!("snippets[{idx}] の未知キー `{k}` を無視しました"),
+                        message: format!("Ignored unknown key `{k}` in snippets[{idx}]"),
                     });
                 }
             }
@@ -1082,7 +1081,7 @@ pub fn load_settings_from(
                     line: None,
                     column: None,
                     kind: "io".to_string(),
-                    message: format!("読み込み失敗: {e}"),
+                    message: format!("Failed to read file: {e}"),
                 });
             }
         }
@@ -1128,7 +1127,7 @@ pub fn load_settings_from(
                         line: None,
                         column: None,
                         kind: "io".to_string(),
-                        message: format!("読み込み失敗: {e}"),
+                        message: format!("Failed to read file: {e}"),
                     });
                 }
             }

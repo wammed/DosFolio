@@ -863,7 +863,7 @@ fn check_theme_contrast(
             && ratio < *min_ratio
         {
             let strength = if *token == "colors.main_text" && ratio < 3.0 {
-                "【強い警告】"
+                "[Strong warning] "
             } else {
                 ""
             };
@@ -873,7 +873,7 @@ fn check_theme_contrast(
                 column: None,
                 kind: "contrast".to_string(),
                 message: format!(
-                    "{strength}テーマ `{}` の `{token}` と背景のコントラスト比が低すぎます ({ratio:.2}:1 < {min_ratio:.1}:1)",
+                    "{strength}Contrast ratio for `{token}` against background in theme `{}` is too low ({ratio:.2}:1 < {min_ratio:.1}:1)",
                     theme.id
                 ),
             });
@@ -890,7 +890,7 @@ fn check_theme_contrast(
             column: None,
             kind: "contrast".to_string(),
             message: format!(
-                "テーマ `{}` の `colors.accent_text` と `colors.accent` のコントラスト比が低すぎます ({ratio:.2}:1 < 4.5:1)",
+                "Contrast ratio for `colors.accent_text` against `colors.accent` in theme `{}` is too low ({ratio:.2}:1 < 4.5:1)",
                 theme.id
             ),
         });
@@ -967,9 +967,7 @@ fn parse_color_group(
                 line,
                 column: col,
                 kind: "unknown".to_string(),
-                message: format!(
-                    "テーマ `{theme_id}` の未知キー `{group_name}.{k}` を無視しました"
-                ),
+                message: format!("Ignored unknown key `{group_name}.{k}` in theme `{theme_id}`"),
             });
             continue;
         }
@@ -985,7 +983,7 @@ fn parse_color_group(
                     column: col,
                     kind: "invalid_value".to_string(),
                     message: format!(
-                        "テーマ `{theme_id}` の `{group_name}.{k}` は不正な色指定 `{bad}` です（#RGB / #RRGGBB / #RRGGBBAA のみ許可。rgb()/hsl() 不可）"
+                        "Invalid color `{bad}` for `{group_name}.{k}` in theme `{theme_id}` (only #RGB, #RRGGBB, and #RRGGBBAA are allowed; rgb()/hsl() are rejected)"
                     ),
                 });
             }
@@ -996,9 +994,7 @@ fn parse_color_group(
                     line,
                     column: col,
                     kind: "invalid_value".to_string(),
-                    message: format!(
-                        "テーマ `{theme_id}` の `{group_name}.{k}` は文字列である必要があります"
-                    ),
+                    message: format!("`{group_name}.{k}` in theme `{theme_id}` must be a string"),
                 });
             }
         }
@@ -1026,7 +1022,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                         column: Some(1),
                         kind: "duplicate".to_string(),
                         message: format!(
-                            "テーマ ID `{dup_id}` が重複しています（後勝ちは許可されません）"
+                            "Duplicate theme ID `{dup_id}` (last-wins override is not allowed)"
                         ),
                     });
                 }
@@ -1042,14 +1038,14 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                     line,
                                     column: col,
                                     kind: "schema".to_string(),
-                                    message: format!("未知の schema_version ({v}) です。期待値: {THEMES_SCHEMA_VERSION}"),
+                                    message: format!("Unknown schema_version ({v}). Expected: {THEMES_SCHEMA_VERSION}"),
                                 }),
                                 None => errors.push(SettingsDiagnostic {
                                     file: "themes.toml".to_string(),
                                     line,
                                     column: col,
                                     kind: "invalid_value".to_string(),
-                                    message: "schema_version は整数である必要があります".to_string(),
+                                    message: "schema_version must be an integer".to_string(),
                                 }),
                             }
                         }
@@ -1065,7 +1061,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                     line,
                                     column: col,
                                     kind: "unknown".to_string(),
-                                    message: format!("未知キー `{top_k}` を無視しました"),
+                                    message: format!("Ignored unknown key `{top_k}`"),
                                 });
                                 continue;
                             }
@@ -1076,7 +1072,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                     line,
                                     column: col,
                                     kind: "invalid_value".to_string(),
-                                    message: "[themes] はテーブルである必要があります".to_string(),
+                                    message: "[themes] must be a table".to_string(),
                                 });
                                 continue;
                             };
@@ -1089,7 +1085,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                         line,
                                         column: col,
                                         kind: "duplicate".to_string(),
-                                        message: format!("テーマ ID `{theme_id}` が重複しています（後勝ちは許可されません）"),
+                                        message: format!("Duplicate theme ID `{theme_id}` (last-wins override is not allowed)"),
                                     });
                                     continue;
                                 }
@@ -1100,9 +1096,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                         line,
                                         column: col,
                                         kind: "invalid_value".to_string(),
-                                        message: format!(
-                                            "テーマ `{theme_id}` はテーブルである必要があります"
-                                        ),
+                                        message: format!("Theme `{theme_id}` must be a table"),
                                     });
                                     continue;
                                 };
@@ -1124,7 +1118,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                                 column: col,
                                                 kind: "invalid_value".to_string(),
                                                 message: format!(
-                                                    "テーマ `{theme_id}` の `mode` は \"dark\" または \"light\" である必要があります"
+                                                    "`mode` in theme `{theme_id}` must be \"dark\" or \"light\""
                                                 ),
                                             });
                                         }
@@ -1155,7 +1149,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                                 column: col,
                                                 kind: "disabled".to_string(),
                                                 message: format!(
-                                                    "テーマ `{theme_id}` の `extends` 継承は許可されていません（無視しました）"
+                                                    "`extends` inheritance in theme `{theme_id}` is not permitted (ignored)"
                                                 ),
                                             });
                                         }
@@ -1183,7 +1177,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                                     line,
                                                     column: col,
                                                     kind: "invalid_value".to_string(),
-                                                    message: format!("テーマ `{theme_id}` の `colors` はテーブルである必要があります"),
+                                                    message: format!("`colors` in theme `{theme_id}` must be a table"),
                                                 });
                                             }
                                         }
@@ -1211,7 +1205,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                                     line,
                                                     column: col,
                                                     kind: "invalid_value".to_string(),
-                                                    message: format!("テーマ `{theme_id}` の `syntax` はテーブルである必要があります"),
+                                                    message: format!("`syntax` in theme `{theme_id}` must be a table"),
                                                 });
                                             }
                                         }
@@ -1239,7 +1233,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                                     line,
                                                     column: col,
                                                     kind: "invalid_value".to_string(),
-                                                    message: format!("テーマ `{theme_id}` の `status` はテーブルである必要があります"),
+                                                    message: format!("`status` in theme `{theme_id}` must be a table"),
                                                 });
                                             }
                                         }
@@ -1249,7 +1243,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                                                 line,
                                                 column: col,
                                                 kind: "unknown".to_string(),
-                                                message: format!("テーマ `{theme_id}` の未知キー `{other}` を無視しました"),
+                                                message: format!("Ignored unknown key `{other}` in theme `{theme_id}`"),
                                             });
                                         }
                                     }
@@ -1298,7 +1292,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                     line: None,
                     column: None,
                     kind: "io".to_string(),
-                    message: format!("読み込み失敗: {e}"),
+                    message: format!("Failed to read file: {e}"),
                 });
             }
         }
@@ -1335,7 +1329,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
                 line: None,
                 column: None,
                 kind: "invalid_value".to_string(),
-                message: format!("ユーザーテーマ `{user_id}` が見つからないか無効です（直前の有効なテーマを維持します）"),
+                message: format!("User theme `{user_id}` was not found or is invalid (keeping previous valid theme)"),
             });
             (default_theme(), false)
         }
@@ -1350,7 +1344,7 @@ pub fn load_themes(themes_path: &Path, selected_id: &str) -> LoadedThemes {
             column: None,
             kind: "unknown".to_string(),
             message: format!(
-                "未知または無効なテーマ `{selected_id}` です（直前の有効なテーマを維持します）"
+                "Unknown or invalid theme `{selected_id}` (keeping previous valid theme)"
             ),
         });
         (default_theme(), false)

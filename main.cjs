@@ -24,7 +24,7 @@ let sidecarStatus = {
   connected: false,
   version: null,
   protocolVersion: null,
-  detail: "起動中...",
+  detail: "Starting...",
 };
 
 // [Step 0.4 spike] Startup timing checkpoints (ms from main process start)
@@ -100,7 +100,7 @@ function startSidecar() {
       connected: false,
       version: null,
       protocolVersion: null,
-      detail: "dosfolio-core バイナリが見つかりません（cargo build が必要）",
+      detail: "dosfolio-core binary not found (run cargo build first)",
     });
     return;
   }
@@ -115,7 +115,7 @@ function startSidecar() {
       connected: false,
       version: null,
       protocolVersion: null,
-      detail: `起動失敗: ${err.message}`,
+      detail: `Failed to start: ${err.message}`,
     });
     return;
   }
@@ -135,14 +135,14 @@ function startSidecar() {
         connected: false,
         version: null,
         protocolVersion: null,
-        detail: `通信エラー (${streamName}): ${err.message}`,
+        detail: `I/O error (${streamName}): ${err.message}`,
       });
     } else if (!isQuitting) {
       broadcastStatus({
         connected: false,
         version: null,
         protocolVersion: null,
-        detail: "停止しました (pipe closed)",
+        detail: "Stopped (pipe closed)",
       });
     }
   };
@@ -191,7 +191,7 @@ function startSidecar() {
       connected: false,
       version: null,
       protocolVersion: null,
-      detail: `エラー: ${err.message}`,
+      detail: `Error: ${err.message}`,
     });
   });
 
@@ -207,7 +207,7 @@ function startSidecar() {
         connected: false,
         version: null,
         protocolVersion: null,
-        detail: `停止しました (${reason})`,
+        detail: `Stopped (${reason})`,
       });
     }
   });
@@ -232,7 +232,7 @@ function startSidecar() {
         connected: false,
         version: null,
         protocolVersion: null,
-        detail: `初期化失敗: ${err.message}`,
+        detail: `Initialization failed: ${err.message}`,
       });
     });
 }

@@ -39,7 +39,7 @@
 
   let connected = $state(false);
   let coreVersion = $state<string | null>(null);
-  let statusDetail = $state<string | null>("起動中...");
+  let statusDetail = $state<string | null>("Starting...");
 
   let activeContent = $state("通常");
   let docMeta = $state("");
@@ -453,7 +453,7 @@
 
       bridge.getSidecarStatus().then(applyStatus).catch(() => {
         connected = false;
-        statusDetail = "状態取得に失敗しました";
+        statusDetail = "Failed to get status";
       });
       unsubscribe = bridge.onSidecarStatus(applyStatus);
 
@@ -466,7 +466,7 @@
       });
     } else {
       connected = false;
-      statusDetail = "preload 未接続";
+      statusDetail = "preload bridge not connected";
     }
 
     return () => {

@@ -23,11 +23,11 @@ pub const IMAGE_ALLOWLIST_SCHEMA_VERSION: i64 = 1;
 const PSL_DATA: &str = include_str!("../assets/public_suffix_list.dat");
 
 const DEFAULT_ALLOWLIST_TOML: &str = "\
-# DosFolio 画像許可リスト (image_allowlist.toml)
-# D28: リモート画像の許可（グローバル共有）と、ワークスペース外のローカル画像ディレクトリ許可
-# （ユーザー側でワークスペースパス単位に保持）。手動での編集・削除が可能です。
+# DosFolio image allowlist (image_allowlist.toml)
+# D28: Stores globally allowed remote image origins and per-workspace local image
+# directories (owned by the user, never in repository .dosfolio.toml). Safe to edit manually.
 #
-# 例:
+# Example:
 # [[remote]]
 # origin = \"https://example.com\"
 # include_subdomains = false
@@ -143,17 +143,17 @@ pub fn validate_subdomain_wildcard(host: &str) -> Result<(), String> {
     let norm = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if norm.is_empty() || !norm.contains('.') {
         return Err(format!(
-            "`{norm}` は単一ラベルのためサブドメイン一括許可できません"
+            "`{norm}` is a single-label host and cannot allow subdomains"
         ));
     }
     if is_ip_literal(&norm) || is_private_or_localhost(&norm) {
         return Err(format!(
-            "`{norm}` は IP アドレスまたは localhost のためサブドメイン一括許可できません"
+            "`{norm}` is an IP address or localhost and cannot allow subdomains"
         ));
     }
     if is_public_suffix(&norm) {
         return Err(format!(
-            "`{norm}` は共有ドメイン（Public Suffix）のためサブドメイン一括許可（*.{norm}）は禁止されています"
+            "`{norm}` is a shared domain (Public Suffix); allowing subdomains (*.{norm}) is prohibited"
         ));
     }
     Ok(())
@@ -173,10 +173,10 @@ pub fn parse_origin(raw_url: &str) -> Result<ParsedOrigin, String> {
     let s = raw_url.trim();
     let (scheme_raw, rest) = s
         .split_once("://")
-        .ok_or_else(|| "URL にスキーム（http:// または https://）がありません".to_string())?;
+        .ok_or_else(|| "URL is missing a scheme (http:// or https://)".to_string())?;
     let scheme = scheme_raw.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
-        return Err(format!("未対応の URL スキームです: {scheme}"));
+        return Err(format!("Unsupported URL scheme: {scheme}"));
     }
 
     // Strip path, query, fragment
@@ -187,7 +187,7 @@ pub fn parse_origin(raw_url: &str) -> Result<ParsedOrigin, String> {
         authority = host_part;
     }
     if authority.is_empty() {
-        return Err("URL にホスト名がありません".to_string());
+        return Err("URL is missing a hostname".to_string());
     }
 
     let default_port: u16 = if scheme == "https" { 443 } else { 80 };
@@ -195,7 +195,7 @@ pub fn parse_origin(raw_url: &str) -> Result<ParsedOrigin, String> {
         // IPv6 literal
         let close = authority
             .find(']')
-            .ok_or_else(|| "不正な IPv6 アドレス表記です".to_string())?;
+            .ok_or_else(|| "Invalid IPv6 address literal".to_string())?;
         let ipv6_inner = authority[1..close].to_ascii_lowercase();
         let after = &authority[close + 1..];
         let p = if after.is_empty() {
@@ -203,16 +203,16 @@ pub fn parse_origin(raw_url: &str) -> Result<ParsedOrigin, String> {
         } else if let Some(p_str) = after.strip_prefix(':') {
             p_str
                 .parse::<u16>()
-                .map_err(|_| "不正なポート番号です".to_string())?
+                .map_err(|_| "Invalid port number".to_string())?
         } else {
-            return Err("不正な URL オーソリティ表記です".to_string());
+            return Err("Invalid URL authority".to_string());
         };
         (format!("[{ipv6_inner}]"), ipv6_inner, p)
     } else if let Some((h, p_str)) = authority.rsplit_once(':') {
         let host_clean = h.trim_end_matches('.').to_ascii_lowercase();
         let p = p_str
             .parse::<u16>()
-            .map_err(|_| "不正なポート番号です".to_string())?;
+            .map_err(|_| "Invalid port number".to_string())?;
         (host_clean.clone(), host_clean, p)
     } else {
         let host_clean = authority.trim_end_matches('.').to_ascii_lowercase();
@@ -220,7 +220,7 @@ pub fn parse_origin(raw_url: &str) -> Result<ParsedOrigin, String> {
     };
 
     if raw_host.is_empty() {
-        return Err("URL にホスト名がありません".to_string());
+        return Err("URL is missing a hostname".to_string());
     }
 
     let origin = if port == default_port {
@@ -276,7 +276,7 @@ pub fn allowlist_file_path() -> PathBuf {
 pub fn ensure_allowlist_file(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("設定ディレクトリの作成に失敗しました: {e}"))?;
+            .map_err(|e| format!("Failed to create config directory: {e}"))?;
     }
     if path.exists() {
         return Ok(());
@@ -284,9 +284,9 @@ pub fn ensure_allowlist_file(path: &Path) -> Result<(), String> {
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut f) => f
             .write_all(DEFAULT_ALLOWLIST_TOML.as_bytes())
-            .map_err(|e| format!("image_allowlist.toml の書き込みに失敗しました: {e}")),
+            .map_err(|e| format!("Failed to write image_allowlist.toml: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(format!("image_allowlist.toml の作成に失敗しました: {e}")),
+        Err(e) => Err(format!("Failed to create image_allowlist.toml: {e}")),
     }
 }
 
@@ -358,7 +358,7 @@ pub fn validate_allowlist_diagnostics(path: &Path) -> Vec<SettingsDiagnostic> {
                 line: None,
                 column: None,
                 kind: "io".to_string(),
-                message: format!("読み込み失敗: {e}"),
+                message: format!("Failed to read file: {e}"),
             });
             return diags;
         }
@@ -388,7 +388,7 @@ pub fn validate_allowlist_diagnostics(path: &Path) -> Vec<SettingsDiagnostic> {
                 column,
                 kind: "parse".to_string(),
                 message: format!(
-                    "構文エラーのため安全側に倒して全画像を未許可扱いにしています: {}",
+                    "Parse error; failing closed and treating all images as unapproved: {}",
                     err.message()
                 ),
             });
@@ -406,7 +406,7 @@ pub fn load_allowlist() -> ImageAllowlist {
 fn save_allowlist_atomic(path: &Path, list: &ImageAllowlist) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("設定ディレクトリの作成に失敗しました: {e}"))?;
+            .map_err(|e| format!("Failed to create config directory: {e}"))?;
     }
 
     let mut doc = if path.exists() {
@@ -475,7 +475,7 @@ fn save_allowlist_atomic(path: &Path, list: &ImageAllowlist) -> Result<(), Strin
 
     if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("image_allowlist.toml の保存に失敗しました: {e}"));
+        return Err(format!("Failed to save image_allowlist.toml: {e}"));
     }
     Ok(())
 }
@@ -638,10 +638,10 @@ pub fn allow_local_image_dir_in(
     dir_path: &Path,
     workspace_root: Option<&Path>,
 ) -> Result<ImageAllowlist, String> {
-    let canon_dir = fs::canonicalize(dir_path)
-        .map_err(|e| format!("ディレクトリの正規化に失敗しました: {e}"))?;
+    let canon_dir =
+        fs::canonicalize(dir_path).map_err(|e| format!("Failed to resolve directory path: {e}"))?;
     if !canon_dir.is_dir() {
-        return Err("許可対象がディレクトリではありません".to_string());
+        return Err("Target path is not a directory".to_string());
     }
     let ws_key = if let Some(ws) = workspace_root {
         fs::canonicalize(ws)

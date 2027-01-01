@@ -98,9 +98,9 @@ export function formatOtherFilesSummary(
     const wc = warningsByFile[f]?.length ?? 0;
     if (ec === 0 && wc === 0) continue;
     const counts: string[] = [];
-    if (ec > 0) counts.push(`エラー${ec}`);
-    if (wc > 0) counts.push(`警告${wc}`);
-    parts.push(`${f} (${counts.join("/")})`);
+    if (ec > 0) counts.push(`${ec} error${ec === 1 ? "" : "s"}`);
+    if (wc > 0) counts.push(`${wc} warning${wc === 1 ? "" : "s"}`);
+    parts.push(`${f} (${counts.join(", ")})`);
   }
-  return parts.join("・");
+  return parts.join("; ");
 }

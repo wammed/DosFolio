@@ -227,7 +227,7 @@
     if (cm && comp) {
       cm.dispatch({ effects: comp.reconfigure(EditorState.readOnly.of(nextLocked)) });
     }
-    moveInfo = nextLocked ? "このタブをロックしました（保存は可能）" : "タブのロックを解除しました";
+    moveInfo = nextLocked ? "Tab locked (saving still allowed)" : "Tab unlocked";
   }
 
   async function openTabLockedInOtherPane(tabId: string) {
@@ -246,14 +246,14 @@
     try {
       const res = await bridge.readFile(doc.path);
       if (res.kind === "binary") {
-        errorMessage = "外部変更によりバイナリファイルになりました";
+        errorMessage = "File became binary after external change";
         return;
       }
       applyReloadedDocument(docId, res);
       docRevision += 1;
       syncDocumentTabs(docId);
       void bridge.removeRecovery(docId);
-      moveInfo = "外部の変更を再読み込みしました";
+      moveInfo = "Reloaded external changes";
     } catch (err) {
       errorMessage = (err as Error).message;
     }
@@ -262,7 +262,7 @@
   function keepExternalDocument(docId: string) {
     setDocumentExternalState(docId, "modified", true);
     syncDocumentTabs(docId);
-    moveInfo = "現在の内容を保持しました（後の保存時に外部変更の上書きを確認します）";
+    moveInfo = "Kept current buffer (will prompt before overwriting external changes on save)";
   }
 
   function settingsKey(s: SettingsValues): string {
@@ -406,39 +406,39 @@
           } else if (fileWarns.length > 0) {
             showTransientWarning(activePane, `[${savedFileKey}] ${formatDiagnostic(fileWarns[0])}`);
           } else {
-            moveInfo = `${savedFileKey} をリロードしました`;
+            moveInfo = `Reloaded ${savedFileKey}`;
           }
         } else if (reason === "save" || reason === "poll") {
           if (!res.themeValid && res.errors.length > 0) {
             showTransientWarning(
               activePane,
-              `テーマエラー（直前のテーマを維持）: ${formatDiagnostic(res.errors[0])}`,
+              `Theme error (keeping previous theme): ${formatDiagnostic(res.errors[0])}`,
             );
           } else if (res.errors.length > 0) {
-            showTransientWarning(activePane, `設定エラー: ${formatDiagnostic(res.errors[0])}`);
+            showTransientWarning(activePane, `Settings error: ${formatDiagnostic(res.errors[0])}`);
           } else if (res.warnings.length > 0) {
             const first = res.warnings[0];
-            showTransientWarning(activePane, `設定警告: ${formatDiagnostic(first)}`);
+            showTransientWarning(activePane, `Settings warning: ${formatDiagnostic(first)}`);
           } else {
-            moveInfo = "設定をリロードしました";
+            moveInfo = "Settings reloaded";
           }
         } else if (reason === "workspace" && res.warnings.length > 0) {
           const disabled = res.warnings.find((w) => w.kind === "disabled") ?? res.warnings[0];
-          showTransientWarning(activePane, `設定警告: ${formatDiagnostic(disabled)}`);
+          showTransientWarning(activePane, `Settings warning: ${formatDiagnostic(disabled)}`);
         } else if (reason === "init" && res.errors.length > 0) {
-          showTransientWarning(activePane, `設定エラー: ${formatDiagnostic(res.errors[0])}`);
+          showTransientWarning(activePane, `Settings error: ${formatDiagnostic(res.errors[0])}`);
         } else if (reason === "init" && res.warnings.length > 0) {
-          showTransientWarning(activePane, `設定警告: ${formatDiagnostic(res.warnings[0])}`);
+          showTransientWarning(activePane, `Settings warning: ${formatDiagnostic(res.warnings[0])}`);
         }
       } else {
         // Keep previous valid effectiveSettings on error (spec §1 / §3)
         const firstErr = res.errors[0];
-        const msg = firstErr ? `設定エラー（旧設定を維持）: ${formatDiagnostic(firstErr)}` : "設定エラー（旧設定を維持）";
+        const msg = firstErr ? `Settings error (keeping previous settings): ${formatDiagnostic(firstErr)}` : "Settings error (keeping previous settings)";
         showTransientWarning(activePane, msg);
       }
       settingsLoadedOnce = true;
     } catch (err) {
-      errorMessage = `設定の読み込みに失敗しました: ${(err as Error).message}`;
+      errorMessage = `Failed to load settings: ${(err as Error).message}`;
     }
   }
 
@@ -481,7 +481,7 @@
               if (!lockNotifiedTabs.has(tabId)) {
                 lockNotifiedTabs.add(tabId);
               }
-              showTransientWarning(t.pane, "このタブはロック中");
+              showTransientWarning(t.pane, "This tab is locked");
               return true;
             }
             const ok = sharedUndo(docId);
@@ -501,7 +501,7 @@
               if (!lockNotifiedTabs.has(tabId)) {
                 lockNotifiedTabs.add(tabId);
               }
-              showTransientWarning(t.pane, "このタブはロック中");
+              showTransientWarning(t.pane, "This tab is locked");
               return true;
             }
             const ok = sharedRedo(docId);
@@ -521,7 +521,7 @@
               if (!lockNotifiedTabs.has(tabId)) {
                 lockNotifiedTabs.add(tabId);
               }
-              showTransientWarning(t.pane, "このタブはロック中");
+              showTransientWarning(t.pane, "This tab is locked");
               return true;
             }
             const ok = sharedRedo(docId);
@@ -557,7 +557,7 @@
               event.key.length === 1
             ) {
               lockNotifiedTabs.add(tabId);
-              showTransientWarning(current.pane, "このタブはロック中");
+              showTransientWarning(current.pane, "This tab is locked");
             }
             return false;
           },
@@ -739,7 +739,7 @@
     errorMessage = null;
     const bridge = window.dosfolio;
     if (!bridge) {
-      errorMessage = "preload 未接続";
+      errorMessage = "preload bridge not connected";
       return;
     }
     try {
@@ -750,16 +750,16 @@
       }
       if (result.encodingAmbiguous) {
         const proceed = window.confirm(
-          `${baseName(result.path)} の文字コード推定が曖昧です（推定: ${result.encoding}）。このまま開きますか？`,
+          `Encoding detection for ${baseName(result.path)} is ambiguous (guessed: ${result.encoding}). Open anyway?`,
         );
         if (!proceed) return;
       }
       const doc = getOrCreateFileDocument(result);
       await openDocumentTab(pane, doc);
       const flags: string[] = [];
-      if (result.plainTextMode) flags.push("巨大ファイル: プレーンテキストモード");
-      else if (result.longLineNoHighlight) flags.push("長行(1万文字超): ハイライト停止");
-      if (result.mixedEol) flags.push("改行混在");
+      if (result.plainTextMode) flags.push("Large file: plain text mode");
+      else if (result.longLineNoHighlight) flags.push("Long line (>10k chars): highlighting disabled");
+      if (result.mixedEol) flags.push("Mixed EOL");
       if (result.isSymlink) flags.push("symlink");
       if (flags.length > 0) {
         moveInfo = flags.join(" / ");
@@ -776,23 +776,23 @@
     const doc = getDocument(tab.docId);
     if (!doc) return;
     if (!doc.path) {
-      moveInfo = "無題タブは保存先パスがありません（ファイルを開いて編集してください）";
+      moveInfo = "Untitled tab has no file path (open a file to save)";
       return;
     }
     const bridge = window.dosfolio;
     if (!bridge) {
-      errorMessage = "preload 未接続";
+      errorMessage = "preload bridge not connected";
       return;
     }
     if (!forceHardlink) {
       if (doc.externalState === "deleted") {
         const recreate = window.confirm(
-          `${doc.title} は外部で削除されています。現在の内容でファイルを再作成しますか？`,
+          `${doc.title} was deleted externally. Recreate it with the current buffer?`,
         );
         if (!recreate) return;
       } else if (doc.externalState === "modified" && doc.keepExternalOverride) {
         const overwrite = window.confirm(
-          `${doc.title} は外部で変更されています。保存すると外部の変更を上書きします。続けますか？`,
+          `${doc.title} was modified externally. Saving will overwrite those changes. Continue?`,
         );
         if (!overwrite) return;
       }
@@ -809,7 +809,7 @@
       });
       if (res.requiresHardlinkConfirm) {
         const ok = window.confirm(
-          `このファイルにはハードリンク（${res.hardlinkCount}件）が存在します。アトミック置換するとリンクが切れます。保存を続けますか？`,
+          `This file has ${res.hardlinkCount} hard links. Atomic save will break the link. Continue?`,
         );
         if (ok) {
           await saveActiveTab(true);
@@ -820,7 +820,7 @@
         markDocumentSaved(doc.id, versionToSave, res.hardlinkCount, res.bytes, res.mtimeMs, res.inode);
         syncDocumentTabs(doc.id);
         void bridge.removeRecovery(doc.id);
-        moveInfo = `保存しました (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()}B)`;
+        moveInfo = `Saved (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()} B)`;
         if (isSettingsFilePath(doc.path)) {
           void reloadSettings("save", resolveConfigFileKey(doc.path, configPaths));
         }
@@ -834,7 +834,7 @@
     errorMessage = null;
     const bridge = window.dosfolio;
     if (!bridge) {
-      errorMessage = "preload 未接続";
+      errorMessage = "preload bridge not connected";
       return;
     }
     try {
@@ -878,7 +878,7 @@
     errorMessage = null;
     const bridge = window.dosfolio;
     if (!bridge) {
-      errorMessage = "preload 未接続";
+      errorMessage = "preload bridge not connected";
       return;
     }
     try {
@@ -918,7 +918,7 @@
     const previewTab: EditorTab = {
       id,
       docId: `preview-${id}`,
-      title: "プレビュー",
+      title: "Preview",
       path: null,
       language: "PREVIEW",
       pane: targetPane,
@@ -958,14 +958,14 @@
             }
           : t,
       );
-      moveInfo = "プレビューを追従モードに切り替えました";
+      moveInfo = "Preview switched to Follow mode";
     } else {
       tabs = tabs.map((t) =>
         t.id === pTab.id ? { ...t, previewFollow: false } : t,
       );
       moveInfo = pTab.previewTargetTitle
-        ? `プレビューを「${pTab.previewTargetTitle}」に固定しました`
-        : "プレビューを固定モードに切り替えました";
+        ? `Preview pinned to "${pTab.previewTargetTitle}"`
+        : "Preview switched to Pinned mode";
     }
   }
 
@@ -1174,7 +1174,7 @@
       const tab = tabs.find((t) => t.id === tabId);
       showTransientWarning(
         tab ? tab.pane : activePane,
-        "変換中はペイン移動できません。確定してから移動してください",
+        "Cannot move tab while IME composition is active. Commit input first.",
       );
     } else {
       imeBlockedClickSet.delete(tabId);
@@ -1213,7 +1213,7 @@
     if (imeBlockedClickSet.delete(tabId) || isTabComposingOrJustEnded(tabId)) {
       showTransientWarning(
         tab.pane,
-        "変換中はペイン移動できません。確定してから移動してください",
+        "Cannot move tab while IME composition is active. Commit input first.",
       );
       return;
     }
@@ -1233,9 +1233,9 @@
           activePane = toPane;
         }
         const finalFocus = cm.hasFocus;
-        moveInfo = `移設 ${fromPane}→${toPane} scroll:${Math.round(res.before.scrollTop)}→${Math.round(res.afterScrollTop)} sel:${res.before.selFrom}-${res.before.selTo}→${res.afterSelFrom}-${res.afterSelTo} focus:${res.before.hadFocus}→${finalFocus}`;
+        moveInfo = `Moved ${fromPane}→${toPane} scroll:${Math.round(res.before.scrollTop)}→${Math.round(res.afterScrollTop)} sel:${res.before.selFrom}-${res.before.selTo}→${res.afterSelFrom}-${res.afterSelTo} focus:${res.before.hadFocus}→${finalFocus}`;
         if (res.deferred) {
-          moveInfo += " [IME確定後]";
+          moveInfo += " [after IME commit]";
         }
         updateCursorFromView(cm);
       },
@@ -1260,7 +1260,7 @@
     );
 
     if (deferred) {
-      moveInfo = "IME 未確定中のため確定後に移動します";
+      moveInfo = "Deferring tab move until IME composition commits";
     }
   }
 
@@ -1341,7 +1341,7 @@
           } else if (ev.status === "renamed" && ev.newPath) {
             renameTrackedDocument(ev.docId, ev.newPath, ev.mtimeMs, ev.bytes, ev.inode);
             syncDocumentTabs(ev.docId);
-            moveInfo = `ファイル移動を追従しました: ${baseName(ev.newPath)}`;
+            moveInfo = `Tracked moved file: ${baseName(ev.newPath)}`;
           }
         }
       }
@@ -1456,7 +1456,7 @@
         "left",
         "Welcome",
         null,
-        "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
+        "# DosFolio\n\nWelcome to DosFolio.\n",
       );
       return;
     }
@@ -1479,7 +1479,7 @@
           "left",
           "Welcome",
           null,
-          "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n左の「ファイルを開く…」またはタブバーの「開く」からファイルを開けます。\n\n日本語と English の入力・編集・ペイン間移動（⇄）を試せます。\n",
+          "# DosFolio\n\nWelcome to DosFolio.\nOpen a folder or file from the sidebar or tab bar.\n\nTry editing, live preview, themes, and moving tabs across panes (⇄).\n",
         );
         sessionReady = true;
         return;
@@ -1513,7 +1513,7 @@
           const pTab: EditorTab = {
             id,
             docId: `preview-${id}`,
-            title: "プレビュー",
+            title: "Preview",
             path: null,
             language: "PREVIEW",
             pane,
@@ -1570,7 +1570,7 @@
           const rec = recoveryByDocId.get(sTab.docId);
           const doc = restoreUntitledDocument(
             sTab.docId || `untitled-${nextTabSeq}`,
-            sTab.title || "無題",
+            sTab.title || "Untitled",
             rec ? rec.content : "",
             Boolean(rec),
           );
@@ -1598,7 +1598,7 @@
           "left",
           "Welcome",
           null,
-          "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
+          "# DosFolio\n\nWelcome to DosFolio.\n",
         );
       } else {
         // Mark pinned preview tabs whose target doc wasn't restored as closed (D21)
@@ -1637,7 +1637,7 @@
         "left",
         "Welcome",
         null,
-        "# DosFolio\n\nStep 1.1 製品レイアウトの最小骨格です。\n",
+        "# DosFolio\n\nWelcome to DosFolio.\n",
       );
       sessionReady = true;
     }
@@ -1783,34 +1783,34 @@
           <button
             class="mini-btn"
             onclick={() => executeCommand("settings.openConfig")}
-            title="設定を開く (Ctrl+, / Cmd+,)"
+            title="Open Settings (Ctrl+, / Cmd+,)"
           >
-            設定
+            Settings
           </button>
           <button
             class="mini-btn"
             onclick={() => executeCommand("search.quickOpen")}
-            title="ファイル検索 (Ctrl+P / Cmd+P)"
+            title="Quick Open (Ctrl+P / Cmd+P)"
           >
-            検索
+            Search
           </button>
           {#if workspaceRoot}
             <button
               class="mini-btn"
               onclick={() => executeCommand("workspace.refresh")}
-              title="ツリーと索引を更新"
+              title="Refresh tree and index"
             >
-              更新
+              Refresh
             </button>
           {/if}
         </div>
       </div>
       <div class="sidebar-actions">
         <button class="open-btn" onclick={() => void handleOpenFolder()}>
-          フォルダを開く…
+          Open Folder…
         </button>
         <button class="open-btn" onclick={() => void handleOpenFile(activePane)}>
-          ファイルを開く…（{activePane === "left" ? "左" : "右"}ペイン）
+          Open File… ({activePane === "left" ? "Left" : "Right"} pane)
         </button>
       </div>
       {#if workspaceRoot}
@@ -1818,9 +1818,9 @@
           <span class="ws-name">{baseName(workspaceRoot)}</span>
           <span class="ws-stat">
             {#if indexing}
-              走査中...
+              Scanning...
             {:else}
-              {indexedCount.toLocaleString()}件{#if lastScanMs !== null} ({lastScanMs.toFixed(0)}ms){/if}
+              {indexedCount.toLocaleString()} files{#if lastScanMs !== null} ({lastScanMs.toFixed(0)}ms){/if}
             {/if}
           </span>
         </div>
@@ -1836,7 +1836,7 @@
         </div>
       {:else}
         <p class="placeholder">
-          「フォルダを開く…」でワークスペースを開くとツリーとファジー検索（Ctrl+P / Cmd+P）が使えます。
+          Open a workspace folder to browse files and use Quick Open (Ctrl+P / Cmd+P).
         </p>
       {/if}
     </aside>
@@ -1866,7 +1866,7 @@
                   <button
                     class="tab-icon lock-icon"
                     onclick={() => toggleTabLock(tab.id)}
-                    title="ロック解除"
+                    title="Unlock tab"
                   >
                     🔒
                   </button>
@@ -1876,38 +1876,38 @@
                   onclick={() => selectTab("left", tab.id)}
                   title={tab.isPreview ? (tab.previewTargetPath ?? tab.previewTargetTitle ?? tab.title) : (tab.path ?? tab.title)}
                 >
-                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}プレビュー{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
+                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}Preview{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
                 </button>
                 {#if tab.isPreview}
                   <button
                     class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
                     onclick={() => togglePreviewFollow(tab.id)}
-                    title="追従 / 固定を切り替え"
+                    title="Toggle Follow / Pinned"
                   >
-                    {tab.previewFollow ? "追従" : "固定"}
+                    {tab.previewFollow ? "Follow" : "Pinned"}
                   </button>
                   {#if tab.previewTargetClosed}
-                    <span class="badge badge-deleted">固定先が閉じられた</span>
+                    <span class="badge badge-deleted">Target closed</span>
                   {/if}
                 {/if}
                 {#if tab.externalState === "modified"}
-                  <span class="badge badge-modified">外部変更</span>
+                  <span class="badge badge-modified">Changed</span>
                 {:else if tab.externalState === "deleted"}
-                  <span class="badge badge-deleted">削除</span>
+                  <span class="badge badge-deleted">Deleted</span>
                 {/if}
                 <button
                   class="tab-icon"
                   onpointerdown={(e) => e.stopPropagation()}
                   onmousedown={(e) => handleMoveMouseDown(e, tab.id)}
                   onclick={() => moveTabToOtherPane(tab.id)}
-                  title="右ペインへ移動"
+                  title="Move to right pane"
                 >
                   ⇄
                 </button>
                 <button
                   class="tab-icon"
                   onclick={() => closeTab("left", tab.id)}
-                  title="閉じる"
+                  title="Close tab"
                 >
                   ×
                 </button>
@@ -1915,27 +1915,27 @@
             {/each}
           </div>
           <div class="tab-actions">
-            <button onclick={() => void openNewTab("left", "無題", null, "")} title="新規タブ">
+            <button onclick={() => void openNewTab("left", "Untitled", null, "")} title="New tab">
               +
             </button>
-            <button onclick={() => void handleOpenFile("left")} title="ファイルを開く">開く</button>
+            <button onclick={() => void handleOpenFile("left")} title="Open file">Open</button>
           </div>
         </div>
         {#if activePane === "left" && leftActiveTab && leftActiveTab.externalState === "modified" && !leftActiveTab.keepExternalOverride}
           <div class="external-banner" role="alert">
-            <span>このファイルは外部で変更されました。自動再読み込みはしません。</span>
+            <span>This file was modified externally. Auto-reload is disabled.</span>
             <div class="banner-actions">
               <button
                 onmousedown={(e) => e.preventDefault()}
                 onclick={() => void reloadExternalDocument(leftActiveTab.docId)}
               >
-                再読み込みする
+                Reload
               </button>
               <button
                 onmousedown={(e) => e.preventDefault()}
                 onclick={() => keepExternalDocument(leftActiveTab.docId)}
               >
-                このまま保持する（後の保存で上書き）
+                Keep current (confirm on save)
               </button>
             </div>
           </div>
@@ -1948,15 +1948,15 @@
             <div class="diag-primary">
               <span class="diag-scope">[{leftDiagBanner.fileKey}]</span>
               {#if leftDiagBanner.errs.length > 0}
-                <span>エラー {leftDiagBanner.errs.length}件: {formatDiagnostic(leftDiagBanner.errs[0])}</span>
+                <span>{leftDiagBanner.errs.length} error{leftDiagBanner.errs.length === 1 ? "" : "s"}: {formatDiagnostic(leftDiagBanner.errs[0])}</span>
               {:else if leftDiagBanner.warns.length > 0}
-                <span>警告 {leftDiagBanner.warns.length}件: {formatDiagnostic(leftDiagBanner.warns[0])}</span>
+                <span>{leftDiagBanner.warns.length} warning{leftDiagBanner.warns.length === 1 ? "" : "s"}: {formatDiagnostic(leftDiagBanner.warns[0])}</span>
               {:else}
-                <span class="diag-ok">このファイルの警告・エラーなし</span>
+                <span class="diag-ok">No errors or warnings in this file</span>
               {/if}
             </div>
             {#if leftDiagBanner.otherSummary}
-              <span class="diag-other">他ファイル: {leftDiagBanner.otherSummary}</span>
+              <span class="diag-other">Other files: {leftDiagBanner.otherSummary}</span>
             {/if}
           </div>
         {/if}
@@ -1968,7 +1968,7 @@
         <div class="editor-host" bind:this={leftHost}>
           {#if !activeTabId.left}
             <div class="empty-pane">
-              <button onclick={() => void handleOpenFile("left")}>ファイルを開く…</button>
+              <button onclick={() => void handleOpenFile("left")}>Open File…</button>
             </div>
           {:else if leftActiveTab?.isPreview && leftPreviewState}
             <MarkdownPreviewPane
@@ -1988,10 +1988,10 @@
             />
           {:else if leftActiveTab?.isBinary}
             <div class="binary-pane">
-              <p>バイナリファイルのためエディタでは開きません（D19）</p>
+              <p>Binary file — not opened in the editor (D19)</p>
               <p class="binary-meta">{leftActiveTab.path}（{(leftActiveTab.binaryBytes ?? 0).toLocaleString()} B）</p>
               <button onclick={() => leftActiveTab?.path && void window.dosfolio?.openExternalPath(leftActiveTab.path)}>
-                外部アプリで開く
+                Open externally
               </button>
             </div>
           {/if}
@@ -2031,7 +2031,7 @@
                   <button
                     class="tab-icon lock-icon"
                     onclick={() => toggleTabLock(tab.id)}
-                    title="ロック解除"
+                    title="Unlock tab"
                   >
                     🔒
                   </button>
@@ -2041,38 +2041,38 @@
                   onclick={() => selectTab("right", tab.id)}
                   title={tab.isPreview ? (tab.previewTargetPath ?? tab.previewTargetTitle ?? tab.title) : (tab.path ?? tab.title)}
                 >
-                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}プレビュー{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
+                  {#if tab.dirty}<span class="dirty-dot">●</span>{/if}{#if tab.isPreview}Preview{#if !tab.previewFollow && tab.previewTargetTitle}: {tab.previewTargetTitle}{/if}{:else}{tab.title}{/if}
                 </button>
                 {#if tab.isPreview}
                   <button
                     class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
                     onclick={() => togglePreviewFollow(tab.id)}
-                    title="追従 / 固定を切り替え"
+                    title="Toggle Follow / Pinned"
                   >
-                    {tab.previewFollow ? "追従" : "固定"}
+                    {tab.previewFollow ? "Follow" : "Pinned"}
                   </button>
                   {#if tab.previewTargetClosed}
-                    <span class="badge badge-deleted">固定先が閉じられた</span>
+                    <span class="badge badge-deleted">Target closed</span>
                   {/if}
                 {/if}
                 {#if tab.externalState === "modified"}
-                  <span class="badge badge-modified">外部変更</span>
+                  <span class="badge badge-modified">Changed</span>
                 {:else if tab.externalState === "deleted"}
-                  <span class="badge badge-deleted">削除</span>
+                  <span class="badge badge-deleted">Deleted</span>
                 {/if}
                 <button
                   class="tab-icon"
                   onpointerdown={(e) => e.stopPropagation()}
                   onmousedown={(e) => handleMoveMouseDown(e, tab.id)}
                   onclick={() => moveTabToOtherPane(tab.id)}
-                  title="左ペインへ移動"
+                  title="Move to left pane"
                 >
                   ⇄
                 </button>
                 <button
                   class="tab-icon"
                   onclick={() => closeTab("right", tab.id)}
-                  title="閉じる"
+                  title="Close tab"
                 >
                   ×
                 </button>
@@ -2080,27 +2080,27 @@
             {/each}
           </div>
           <div class="tab-actions">
-            <button onclick={() => void openNewTab("right", "無題", null, "")} title="新規タブ">
+            <button onclick={() => void openNewTab("right", "Untitled", null, "")} title="New tab">
               +
             </button>
-            <button onclick={() => void handleOpenFile("right")} title="ファイルを開く">開く</button>
+            <button onclick={() => void handleOpenFile("right")} title="Open file">Open</button>
           </div>
         </div>
         {#if activePane === "right" && rightActiveTab && rightActiveTab.externalState === "modified" && !rightActiveTab.keepExternalOverride}
           <div class="external-banner" role="alert">
-            <span>このファイルは外部で変更されました。自動再読み込みはしません。</span>
+            <span>This file was modified externally. Auto-reload is disabled.</span>
             <div class="banner-actions">
               <button
                 onmousedown={(e) => e.preventDefault()}
                 onclick={() => void reloadExternalDocument(rightActiveTab.docId)}
               >
-                再読み込みする
+                Reload
               </button>
               <button
                 onmousedown={(e) => e.preventDefault()}
                 onclick={() => keepExternalDocument(rightActiveTab.docId)}
               >
-                このまま保持する（後の保存で上書き）
+                Keep current (confirm on save)
               </button>
             </div>
           </div>
@@ -2113,15 +2113,15 @@
             <div class="diag-primary">
               <span class="diag-scope">[{rightDiagBanner.fileKey}]</span>
               {#if rightDiagBanner.errs.length > 0}
-                <span>エラー {rightDiagBanner.errs.length}件: {formatDiagnostic(rightDiagBanner.errs[0])}</span>
+                <span>{rightDiagBanner.errs.length} error{rightDiagBanner.errs.length === 1 ? "" : "s"}: {formatDiagnostic(rightDiagBanner.errs[0])}</span>
               {:else if rightDiagBanner.warns.length > 0}
-                <span>警告 {rightDiagBanner.warns.length}件: {formatDiagnostic(rightDiagBanner.warns[0])}</span>
+                <span>{rightDiagBanner.warns.length} warning{rightDiagBanner.warns.length === 1 ? "" : "s"}: {formatDiagnostic(rightDiagBanner.warns[0])}</span>
               {:else}
-                <span class="diag-ok">このファイルの警告・エラーなし</span>
+                <span class="diag-ok">No errors or warnings in this file</span>
               {/if}
             </div>
             {#if rightDiagBanner.otherSummary}
-              <span class="diag-other">他ファイル: {rightDiagBanner.otherSummary}</span>
+              <span class="diag-other">Other files: {rightDiagBanner.otherSummary}</span>
             {/if}
           </div>
         {/if}
@@ -2133,7 +2133,7 @@
         <div class="editor-host" bind:this={rightHost}>
           {#if !activeTabId.right}
             <div class="empty-pane">
-              <button onclick={() => void handleOpenFile("right")}>ファイルを開く…</button>
+              <button onclick={() => void handleOpenFile("right")}>Open File…</button>
             </div>
           {:else if rightActiveTab?.isPreview && rightPreviewState}
             <MarkdownPreviewPane
@@ -2153,10 +2153,10 @@
             />
           {:else if rightActiveTab?.isBinary}
             <div class="binary-pane">
-              <p>バイナリファイルのためエディタでは開きません（D19）</p>
+              <p>Binary file — not opened in the editor (D19)</p>
               <p class="binary-meta">{rightActiveTab.path}（{(rightActiveTab.binaryBytes ?? 0).toLocaleString()} B）</p>
               <button onclick={() => rightActiveTab?.path && void window.dosfolio?.openExternalPath(rightActiveTab.path)}>
-                外部アプリで開く
+                Open externally
               </button>
             </div>
           {/if}
@@ -2170,17 +2170,17 @@
       <span class={["dot", connected && "on"]}></span>
       <span>
         {#if connected}
-          サイドカー: 接続済み{#if coreVersion}（core v{coreVersion}）{/if}
+          Sidecar: connected{#if coreVersion} (core v{coreVersion}){/if}
         {:else}
-          サイドカー: 未接続{#if statusDetail}（{statusDetail}）{/if}
+          Sidecar: disconnected{#if statusDetail} ({statusDetail}){/if}
         {/if}
       </span>
       <span class="sep">|</span>
-      <span title={activeTab?.path ?? ""}>{activeTab ? activeTab.title : "ファイルなし"}</span>
+      <span title={activeTab?.path ?? ""}>{activeTab ? activeTab.title : "No file"}</span>
       <span class="sep">|</span>
       <span>
         {#if activeDoc}
-          {activeDoc.encoding}{activeDoc.bom ? " BOM" : ""} / {activeDoc.eol}{activeDoc.mixedEol ? " (混在)" : ""}{activeDoc.isSymlink ? " / symlink" : ""}
+          {activeDoc.encoding}{activeDoc.bom ? " BOM" : ""} / {activeDoc.eol}{activeDoc.mixedEol ? " (mixed)" : ""}{activeDoc.isSymlink ? " / symlink" : ""}
         {:else if activeTab?.isBinary}
           BINARY
         {:else}
@@ -2191,12 +2191,12 @@
       <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
       {#if activeTab && !activeTab.isBinary}
         <button class="mini-btn" onclick={() => toggleTabLock(activeTab.id)}>
-          {activeTab.locked ? "ロック解除" : "ロック"}
+          {activeTab.locked ? "Unlock" : "Lock"}
         </button>
       {/if}
       {#if activeTab && !activeTab.isBinary && activeTab.path}
-        <button class="mini-btn" onclick={() => void saveActiveTab()} title="保存 (Ctrl+S / Cmd+S)">
-          保存
+        <button class="mini-btn" onclick={() => void saveActiveTab()} title="Save (Ctrl+S / Cmd+S)">
+          Save
         </button>
       {/if}
       {#if settingsErrors.length > 0 || settingsWarnings.length > 0}
@@ -2206,11 +2206,11 @@
           title={[...settingsErrors, ...settingsWarnings].map(formatDiagnostic).join("\n")}
         >
           {#if settingsErrors.length > 0 && settingsWarnings.length > 0}
-            設定エラー {settingsErrors.length}件 / 警告 {settingsWarnings.length}件
+            Settings: {settingsErrors.length} error{settingsErrors.length === 1 ? "" : "s"} / {settingsWarnings.length} warning{settingsWarnings.length === 1 ? "" : "s"}
           {:else if settingsErrors.length > 0}
-            設定エラー {settingsErrors.length}件
+            Settings: {settingsErrors.length} error{settingsErrors.length === 1 ? "" : "s"}
           {:else}
-            設定警告 {settingsWarnings.length}件
+            Settings: {settingsWarnings.length} warning{settingsWarnings.length === 1 ? "" : "s"}
           {/if}
         </span>
       {/if}
@@ -2227,11 +2227,11 @@
       <button
         class="harness-toggle"
         onclick={() => executeCommand("preview.toggle")}
-        title="プレビューを開く / フォーカス (Ctrl+Shift+V / Cmd+Shift+V)"
+        title="Toggle / focus Preview (Ctrl+Shift+V / Cmd+Shift+V)"
       >
-        プレビュー
+        Preview
       </button>
-      <button class="harness-toggle" onclick={onOpenHarness}>計測ハーネス</button>
+      <button class="harness-toggle" onclick={onOpenHarness}>Perf Harness</button>
     </div>
   </footer>
 </div>
@@ -2258,7 +2258,7 @@
         contextMenu = null;
       }}
     >
-      {ctxTab.locked ? "ロックを解除" : "このタブをロック"}
+      {ctxTab.locked ? "Unlock tab" : "Lock tab"}
     </button>
     <button
       role="menuitem"
@@ -2267,7 +2267,7 @@
         contextMenu = null;
       }}
     >
-      反対ペインにロックして開く
+      Open locked in opposite pane
     </button>
   </div>
 {/if}

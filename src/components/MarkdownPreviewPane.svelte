@@ -135,7 +135,7 @@
             sessionAllowPrivateOrigins: sessionPrivate,
           });
         } catch {
-          img.replaceWith(makePlaceholder(`[リモート画像（検証失敗）: ${rawSrc}]`));
+          img.replaceWith(makePlaceholder(`[Remote image (check failed): ${rawSrc}]`));
           continue;
         }
 
@@ -158,10 +158,10 @@
             }
           }
           const label = check.isPrivate
-            ? `[プライベート/localhost 画像（ブロック中）: ${normalizedUrl}]`
+            ? `[Private/localhost image (blocked): ${normalizedUrl}]`
             : denied.has(itemKey)
-              ? `[リモート画像（拒否済み）: ${normalizedUrl}]`
-              : `[リモート画像（未許可）: ${normalizedUrl}]`;
+              ? `[Remote image (denied): ${normalizedUrl}]`
+              : `[Remote image (not allowed): ${normalizedUrl}]`;
           img.replaceWith(makePlaceholder(label, itemKey));
           continue;
         }
@@ -194,11 +194,11 @@
             });
           }
           img.replaceWith(
-            makePlaceholder(`[リダイレクト先が未許可のためブロック: ${fetched.origin}]`, rKey),
+            makePlaceholder(`[Redirect target not allowed (blocked): ${fetched.origin}]`, rKey),
           );
         } else {
           img.replaceWith(
-            makePlaceholder(`[リモート画像取得失敗: ${fetched.message || fetched.reason || rawSrc}]`),
+            makePlaceholder(`[Failed to fetch remote image: ${fetched.message || fetched.reason || rawSrc}]`),
           );
         }
         continue;
@@ -249,11 +249,11 @@
             });
           }
           const label = denied.has(itemKey)
-            ? `[ローカル画像（拒否済み）: ${rawSrc}]`
-            : `[ローカル画像（範囲外のため未許可）: ${rawSrc}]`;
+            ? `[Local image (denied): ${rawSrc}]`
+            : `[Local image (outside allowed directories): ${rawSrc}]`;
           img.replaceWith(makePlaceholder(label, itemKey));
         } else {
-          img.replaceWith(makePlaceholder(`[画像を読めません: ${rawSrc}]`));
+          img.replaceWith(makePlaceholder(`[Cannot read image: ${rawSrc}]`));
         }
       }
     }
@@ -287,17 +287,17 @@
           includeSubdomains: item.includeSubdomains && item.canIncludeSubdomains,
           allowPrivate: item.isPrivate,
         });
-        policyNotice = `許可リストへ登録しました: ${item.key} (${res.path})`;
+        policyNotice = `Added to allowlist: ${item.key} (${res.path})`;
       } else {
         const res = await bridge.allowLocalImageDir({
           dirPath: item.label,
           workspaceRoot,
         });
-        policyNotice = `ローカル画像ディレクトリを登録しました: ${item.label} (${res.path})`;
+        policyNotice = `Added local image directory: ${item.label} (${res.path})`;
       }
       await renderNow(markdown, targetPath, true);
     } catch (err) {
-      policyNotice = `登録できませんでした: ${(err as Error).message}`;
+      policyNotice = `Could not save allowlist entry: ${(err as Error).message}`;
     }
   }
 
@@ -305,7 +305,7 @@
     const docKey = currentDocKey();
     getOrCreateSet(deniedKeysByDoc, docKey).add(item.key);
     pendingImages = pendingImages.filter((p) => p.key !== item.key);
-    policyNotice = `この文書では拒否しました: ${item.label}`;
+    policyNotice = `Denied for this document: ${item.label}`;
   }
 
   function applyScrollSync(line: number) {
@@ -472,27 +472,27 @@
       <button
         class={["mode-badge", follow ? "follow" : "pinned"]}
         onclick={onToggleFollow}
-        title="追従 / 固定を切り替え"
+        title="Toggle Follow / Pinned"
       >
-        {follow ? "追従" : "固定"}
+        {follow ? "Follow" : "Pinned"}
       </button>
       {#if targetTitle}
         <span class="target-name" title={targetPath ?? targetTitle}>
           {targetTitle}
         </span>
       {:else}
-        <span class="target-name muted">Markdown タブ未選択</span>
+        <span class="target-name muted">No Markdown tab selected</span>
       {/if}
       {#if targetClosed}
-        <span class="closed-badge">固定先が閉じられた</span>
+        <span class="closed-badge">Target closed</span>
       {/if}
       {#if overAutoLimit}
-        <span class="limit-badge">1MB超: 自動更新停止</span>
+        <span class="limit-badge">Over 1 MB: auto-update paused</span>
       {/if}
     </div>
     <div class="preview-actions">
       {#if lastRenderInfo}
-        <span class="render-stat">{rendering ? "描画中..." : lastRenderInfo}</span>
+        <span class="render-stat">{rendering ? "Rendering..." : lastRenderInfo}</span>
       {/if}
       {#if overAutoLimit || needsManualRefresh}
         <button
@@ -500,7 +500,7 @@
           onclick={() => void renderNow(markdown, targetPath, false)}
           disabled={targetClosed || rendering}
         >
-          手動更新
+          Refresh
         </button>
       {/if}
     </div>
@@ -508,31 +508,31 @@
 
   {#if renderError}
     <div class="preview-error-banner" role="alert">
-      プレビュー描画エラー: {renderError}
+      Preview render error: {renderError}
     </div>
   {/if}
 
   {#if policyNotice}
     <div class="image-policy-notice" role="status">
       <span>{policyNotice}</span>
-      <button class="policy-btn" onclick={() => (policyNotice = null)}>閉じる</button>
+      <button class="policy-btn" onclick={() => (policyNotice = null)}>Dismiss</button>
     </div>
   {/if}
 
   {#if pendingImages.length > 0}
-    <div class="image-policy-banner" role="region" aria-label="画像読み込みの確認">
+    <div class="image-policy-banner" role="region" aria-label="Image load confirmation">
       {#each pendingImages as item (item.key)}
         <div class="policy-row">
           <div class="policy-text">
             <strong>
               {#if item.isPrivate}
-                プライベート IP / localhost 画像（既定ブロック）
+                Private IP / localhost image (blocked by default)
               {:else if item.redirectBlocked}
-                リダイレクト先の未許可オリジン
+                Redirect target origin not allowed
               {:else if item.kind === "remote"}
-                未許可のリモート画像
+                Unapproved remote image
               {:else}
-                ワークスペース外のローカル画像
+                Local image outside workspace
               {/if}
             </strong>
             <span class="policy-target">{item.label}</span>
@@ -543,9 +543,11 @@
                   bind:checked={item.includeSubdomains}
                   disabled={!item.canIncludeSubdomains}
                 />
-                サブドメインも含む
+                Include subdomains
                 {#if !item.canIncludeSubdomains && item.subdomainBlockedReason}
-                  <span class="policy-warn">（{item.subdomainBlockedReason}）</span>
+                  <span class="policy-warn">
+                    ({item.subdomainBlockedReason}. Allowing this exact origin applies to all buckets/sites sharing this host.)
+                  </span>
                 {/if}
               </label>
             {/if}
@@ -556,21 +558,21 @@
               onmousedown={(e) => e.preventDefault()}
               onclick={() => void handleApproveOnce(item)}
             >
-              {item.isPrivate ? "今回だけ許可（プライベート）" : "今回だけ許可"}
+              {item.isPrivate ? "Allow once (private)" : "Allow once"}
             </button>
             <button
               class="policy-btn primary"
               onmousedown={(e) => e.preventDefault()}
               onclick={() => void handleApproveAlways(item)}
             >
-              {item.isPrivate ? "常に許可（プライベート）" : "常に許可"}
+              {item.isPrivate ? "Always allow (private)" : "Always allow"}
             </button>
             <button
               class="policy-btn"
               onmousedown={(e) => e.preventDefault()}
               onclick={() => handleDenyImage(item)}
             >
-              拒否
+              Deny
             </button>
           </div>
         </div>
@@ -589,7 +591,7 @@
     <div class="preview-body" bind:this={contentEl}></div>
     {#if !targetTitle && !targetClosed}
       <div class="preview-empty">
-        反対ペインで Markdown ファイルを開くとここにプレビューが表示されます。
+        Open a Markdown file in the opposite pane to preview it here.
       </div>
     {/if}
   </div>

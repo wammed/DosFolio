@@ -71,7 +71,7 @@
 
   {#if entry.isDir && expanded}
     {#if loading && children.length === 0}
-      <div class="tree-hint" style="padding-left: {22 + depth * 12}px;">読込中...</div>
+      <div class="tree-hint" style="padding-left: {22 + depth * 12}px;">Loading...</div>
     {:else if loadError}
       <div class="tree-error" style="padding-left: {22 + depth * 12}px;">{loadError}</div>
     {:else}

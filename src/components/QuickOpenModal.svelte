@@ -100,7 +100,7 @@
       if (e.target === e.currentTarget) onClose();
     }}
   >
-    <div class="modal" role="dialog" aria-modal="true" aria-label="ファイル検索">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Quick Open">
       <div class="input-row">
         <input
           bind:this={inputEl}
@@ -108,19 +108,19 @@
           oninput={() => void runQuery(query)}
           onkeydown={handleKeydown}
           placeholder={workspaceRoot
-            ? "ファイル名の一部を入力（例: app, main.rs, 仕様）"
-            : "先にワークスペース（フォルダ）を開いてください"}
+            ? "Type part of a file name (e.g. app, main.rs)"
+            : "Open a workspace folder first"}
           disabled={!workspaceRoot}
         />
       </div>
 
       <div class="meta-row">
         {#if !workspaceRoot}
-          <span>ワークスペース未選択</span>
+          <span>No workspace open</span>
         {:else if indexing}
-          <span>インデックス走査中...</span>
+          <span>Indexing...</span>
         {:else}
-          <span>{indexedCount.toLocaleString()} ファイル索引済み</span>
+          <span>{indexedCount.toLocaleString()} files indexed</span>
         {/if}
         {#if queryMs !== null}
           <span>{queryMs.toFixed(2)}ms</span>
@@ -129,7 +129,7 @@
 
       <div class="results">
         {#if workspaceRoot && hits.length === 0}
-          <div class="empty">一致するファイルがありません</div>
+          <div class="empty">No matching files</div>
         {:else}
           {#each hits as hit, idx (hit.path)}
             <button

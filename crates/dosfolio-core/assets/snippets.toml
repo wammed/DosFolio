@@ -9,71 +9,71 @@ schema_version = 1
 [[snippets]]
 id = "bash-shebang"
 language = "bash"
-label = "Bash スクリプトの基本"
+label = "Basic Bash script"
 snippet = "#!/usr/bin/env bash"
 expand = false
 
 [[snippets]]
 id = "bash-strict"
 language = "bash"
-label = "厳格モード"
+label = "Strict mode"
 snippet = "set -Eeuo pipefail"
 expand = false
 
 [[snippets]]
 id = "bash-if-file"
 language = "bash"
-label = "ファイルの存在確認"
+label = "Check if file exists"
 snippet = "if [[ -f \"$file\" ]]; then\n    printf \"Found: %s\\n\" \"$file\"\nfi"
 expand = false
 
 [[snippets]]
 id = "bash-loop"
 language = "bash"
-label = "ファイルのループ"
+label = "Loop over files"
 snippet = "for file in ./*.txt; do\n    [[ -e \"$file\" ]] || continue\n    printf \"%s\\n\" \"$file\"\ndone"
 expand = false
 
 [[snippets]]
 id = "bash-read"
 language = "bash"
-label = "入力の読み取り"
-snippet = "read -r -p \"入力: \" answer\nprintf \"入力値: %s\\n\" \"$answer\""
+label = "Read input"
+snippet = "read -r -p \"Input: \" answer\nprintf \"Value: %s\\n\" \"$answer\""
 expand = false
 
 [[snippets]]
 id = "bash-function"
 language = "bash"
-label = "関数定義"
+label = "Function definition"
 snippet = "greet() {\n    local name=${1:-World}\n    printf \"Hello, %s!\\n\" \"$name\"\n}"
 expand = false
 
 [[snippets]]
 id = "bash-case"
 language = "bash"
-label = "case 分岐"
+label = "case statement"
 snippet = "case \"${1:-}\" in\n    start) echo Starting ;;\n    stop) echo Stopping ;;\n    *) echo \"Usage: script {start|stop}\" >&2; exit 2 ;;\nesac"
 expand = false
 
 [[snippets]]
 id = "bash-args"
 language = "bash"
-label = "引数チェック"
+label = "Argument check"
 snippet = "if (( $# < 1 )); then\n    echo \"Usage: $0 <argument>\" >&2\n    exit 2\nfi"
 expand = false
 
 [[snippets]]
 id = "bash-temp"
 language = "bash"
-label = "一時ファイルの後始末"
+label = "Temporary file cleanup"
 snippet = "tmpfile=$(mktemp)\ntrap 'rm -f \"$tmpfile\"' EXIT"
 expand = false
 
 [[snippets]]
 id = "bash-main"
 language = "bash"
-label = "main 関数"
-snippet = "main() {\n    printf \"処理を開始します\\n\"\n}\nmain \"$@\""
+label = "main function"
+snippet = "main() {\n    printf \"Starting process\\n\"\n}\nmain \"$@\""
 expand = false
 
 # ======================================================================
@@ -82,71 +82,71 @@ expand = false
 [[snippets]]
 id = "fish-shebang"
 language = "fish"
-label = "Fish スクリプトの基本"
+label = "Basic Fish script"
 snippet = "#!/usr/bin/env fish"
 expand = false
 
 [[snippets]]
 id = "fish-interactive"
 language = "fish"
-label = "対話シェル判定"
-snippet = "if status is-interactive\n    echo '対話シェルです'\nend"
+label = "Interactive shell check"
+snippet = "if status is-interactive\n    echo 'Interactive shell'\nend"
 expand = false
 
 [[snippets]]
 id = "fish-if-file"
 language = "fish"
-label = "ファイルの存在確認"
+label = "Check if file exists"
 snippet = "if test -f \"$file\"\n    echo \"Found: $file\"\nend"
 expand = false
 
 [[snippets]]
 id = "fish-loop"
 language = "fish"
-label = "ファイルのループ"
+label = "Loop over files"
 snippet = "for file in ./*.txt\n    test -e \"$file\"; or continue\n    echo $file\nend"
 expand = false
 
 [[snippets]]
 id = "fish-read"
 language = "fish"
-label = "入力の読み取り"
-snippet = "read -P '入力: ' answer\necho \"入力値: $answer\""
+label = "Read input"
+snippet = "read -P 'Input: ' answer\necho \"Value: $answer\""
 expand = false
 
 [[snippets]]
 id = "fish-function"
 language = "fish"
-label = "関数定義"
+label = "Function definition"
 snippet = "function greet\n    set -l name World\n    if test (count $argv) -gt 0\n        set name $argv[1]\n    end\n    echo \"Hello, $name!\"\nend"
 expand = false
 
 [[snippets]]
 id = "fish-switch"
 language = "fish"
-label = "switch 分岐"
+label = "switch statement"
 snippet = "switch $argv[1]\n    case start\n        echo Starting\n    case stop\n        echo Stopping\n    case '*'\n        echo 'Usage: script {start|stop}' >&2\n        return 2\nend"
 expand = false
 
 [[snippets]]
 id = "fish-args"
 language = "fish"
-label = "引数チェック"
-snippet = "if test (count $argv) -lt 1\n    echo \"引数を指定してください\" >&2\n    exit 2\nend"
+label = "Argument check"
+snippet = "if test (count $argv) -lt 1\n    echo \"Please specify an argument\" >&2\n    exit 2\nend"
 expand = false
 
 [[snippets]]
 id = "fish-temp"
 language = "fish"
-label = "一時ディレクトリの後始末"
+label = "Temporary directory cleanup"
 snippet = "set -l tmpdir (mktemp -d)\nor exit 1\nfunction cleanup --on-event fish_exit\n    rm -rf $tmpdir\nend"
 expand = false
 
 [[snippets]]
 id = "fish-main"
 language = "fish"
-label = "main 関数"
-snippet = "function main\n    echo '処理を開始します'\nend\nmain $argv"
+label = "main function"
+snippet = "function main\n    echo 'Starting process'\nend\nmain $argv"
 expand = false
 
 # ===========================================================================
@@ -155,71 +155,71 @@ expand = false
 [[snippets]]
 id = "zsh-shebang"
 language = "zsh"
-label = "Zsh スクリプトの基本"
+label = "Basic Zsh script"
 snippet = "#!/usr/bin/env zsh"
 expand = false
 
 [[snippets]]
 id = "zsh-strict"
 language = "zsh"
-label = "厳格モード"
+label = "Strict mode"
 snippet = "setopt ERR_EXIT NO_UNSET PIPE_FAIL"
 expand = false
 
 [[snippets]]
 id = "zsh-if-file"
 language = "zsh"
-label = "ファイルの存在確認"
+label = "Check if file exists"
 snippet = "if [[ -f \"$file\" ]]; then\n    print -r -- \"Found: $file\"\nfi"
 expand = false
 
 [[snippets]]
 id = "zsh-loop"
 language = "zsh"
-label = "ファイルのループ"
+label = "Loop over files"
 snippet = "for file in ./*.txt(N); do\n    print -r -- \"$file\"\ndone"
 expand = false
 
 [[snippets]]
 id = "zsh-read"
 language = "zsh"
-label = "入力の読み取り"
-snippet = "read -r 'answer?入力: '\nprint -r -- \"$answer\""
+label = "Read input"
+snippet = "read -r 'answer?Input: '\nprint -r -- \"$answer\""
 expand = false
 
 [[snippets]]
 id = "zsh-function"
 language = "zsh"
-label = "関数定義"
+label = "Function definition"
 snippet = "greet() {\n    local name=${1:-World}\n    print -r -- \"Hello, $name!\"\n}"
 expand = false
 
 [[snippets]]
 id = "zsh-case"
 language = "zsh"
-label = "case 分岐"
+label = "case statement"
 snippet = "case ${1:-} in\n    start) print Starting ;;\n    stop) print Stopping ;;\n    *) print -u2 'Usage: script {start|stop}'; return 2 ;;\nesac"
 expand = false
 
 [[snippets]]
 id = "zsh-args"
 language = "zsh"
-label = "引数チェック"
-snippet = "if (( $# < 1 )); then\n    print -u2 \"引数を指定してください\"\n    exit 2\nfi"
+label = "Argument check"
+snippet = "if (( $# < 1 )); then\n    print -u2 \"Please specify an argument\"\n    exit 2\nfi"
 expand = false
 
 [[snippets]]
 id = "zsh-temp"
 language = "zsh"
-label = "一時ファイルの後始末"
+label = "Temporary file cleanup"
 snippet = "tmpfile=$(mktemp) || exit 1\ntrap 'rm -f -- \"$tmpfile\"' EXIT"
 expand = false
 
 [[snippets]]
 id = "zsh-main"
 language = "zsh"
-label = "main 関数"
-snippet = "main() {\n    print -r -- '処理を開始します'\n}\nmain \"$@\""
+label = "main function"
+snippet = "main() {\n    print -r -- 'Starting process'\n}\nmain \"$@\""
 expand = false
 
 # =========================================================================
@@ -228,70 +228,70 @@ expand = false
 [[snippets]]
 id = "json-object"
 language = "json"
-label = "基本オブジェクト"
+label = "Basic object"
 snippet = "{\n  \"name\": \"example\",\n  \"enabled\": true\n}"
 expand = false
 
 [[snippets]]
 id = "json-array"
 language = "json"
-label = "配列"
+label = "Array"
 snippet = "[\n  \"alpha\",\n  \"beta\",\n  \"gamma\"\n]"
 expand = false
 
 [[snippets]]
 id = "json-nested"
 language = "json"
-label = "ネストしたオブジェクト"
+label = "Nested object"
 snippet = "{\n  \"app\": {\n    \"name\": \"Example\",\n    \"version\": \"1.0.0\"\n  }\n}"
 expand = false
 
 [[snippets]]
 id = "json-settings"
 language = "json"
-label = "アプリ設定"
+label = "App settings"
 snippet = "{\n  \"theme\": \"system\",\n  \"language\": \"ja-JP\",\n  \"autosave\": true\n}"
 expand = false
 
 [[snippets]]
 id = "json-server"
 language = "json"
-label = "サーバー設定"
+label = "Server settings"
 snippet = "{\n  \"host\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"tls\": false\n}"
 expand = false
 
 [[snippets]]
 id = "json-dependencies"
 language = "json"
-label = "依存関係"
+label = "Dependencies"
 snippet = "{\n  \"dependencies\": {},\n  \"devDependencies\": {}\n}"
 expand = false
 
 [[snippets]]
 id = "json-user"
 language = "json"
-label = "ユーザー情報"
+label = "User info"
 snippet = "{\n  \"id\": 1,\n  \"username\": \"user\",\n  \"email\": \"user@example.com\"\n}"
 expand = false
 
 [[snippets]]
 id = "json-logging"
 language = "json"
-label = "ログ設定"
+label = "Logging settings"
 snippet = "{\n  \"level\": \"info\",\n  \"format\": \"pretty\",\n  \"file\": null\n}"
 expand = false
 
 [[snippets]]
 id = "json-features"
 language = "json"
-label = "機能フラグ"
+label = "Feature flags"
 snippet = "{\n  \"features\": {\n    \"new_ui\": false,\n    \"experimental\": false\n  }\n}"
 expand = false
 
 [[snippets]]
 id = "json-records"
 language = "json"
-label = "オブジェクト配列"
+label = "Array of objects"
 snippet = "[\n  {\"id\": 1, \"label\": \"First\"},\n  {\"id\": 2, \"label\": \"Second\"}\n]"
 expand = false
 
@@ -301,70 +301,70 @@ expand = false
 [[snippets]]
 id = "jsonc-object"
 language = "jsonc"
-label = "コメント付きオブジェクト"
-snippet = "{\n  // アプリケーション名\n  \"name\": \"example\",\n  \"enabled\": true\n}"
+label = "Object with comments"
+snippet = "{\n  // Application name\n  \"name\": \"example\",\n  \"enabled\": true\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-array"
 language = "jsonc"
-label = "末尾カンマ付き配列"
-snippet = "[\n  \"alpha\", // 最初の項目\n  \"beta\",\n  \"gamma\",\n]"
+label = "Array with trailing comma"
+snippet = "[\n  \"alpha\", // First item\n  \"beta\",\n  \"gamma\",\n]"
 expand = false
 
 [[snippets]]
 id = "jsonc-nested"
 language = "jsonc"
-label = "ネストした設定"
+label = "Nested settings"
 snippet = "{\n  \"app\": {\n    \"name\": \"Example\",\n    \"version\": \"1.0.0\",\n  },\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-settings"
 language = "jsonc"
-label = "アプリ設定"
-snippet = "{\n  // 表示設定\n  \"theme\": \"system\",\n  \"language\": \"ja-JP\",\n  \"autosave\": true,\n}"
+label = "App settings"
+snippet = "{\n  // Display settings\n  \"theme\": \"system\",\n  \"language\": \"en-US\",\n  \"autosave\": true,\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-server"
 language = "jsonc"
-label = "サーバー設定"
-snippet = "{\n  // ローカル開発サーバー\n  \"host\": \"127.0.0.1\",\n  \"port\": 8080,\n}"
+label = "Server settings"
+snippet = "{\n  // Local development server\n  \"host\": \"127.0.0.1\",\n  \"port\": 8080,\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-dependencies"
 language = "jsonc"
-label = "依存関係"
-snippet = "{\n  // 実行時依存\n  \"dependencies\": {},\n  // 開発時依存\n  \"devDependencies\": {},\n}"
+label = "Dependencies"
+snippet = "{\n  // Runtime dependencies\n  \"dependencies\": {},\n  // Development dependencies\n  \"devDependencies\": {},\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-user"
 language = "jsonc"
-label = "ユーザー情報"
-snippet = "{\n  \"id\": 1,\n  \"username\": \"user\",\n  \"email\": \"user@example.com\", // 連絡先\n}"
+label = "User info"
+snippet = "{\n  \"id\": 1,\n  \"username\": \"user\",\n  \"email\": \"user@example.com\", // Contact email\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-logging"
 language = "jsonc"
-label = "ログ設定"
+label = "Logging settings"
 snippet = "{\n  \"level\": \"info\", // debug / info / warn / error\n  \"format\": \"pretty\",\n  \"file\": null,\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-features"
 language = "jsonc"
-label = "機能フラグ"
+label = "Feature flags"
 snippet = "{\n  \"features\": {\n    \"new_ui\": false,\n    \"experimental\": false,\n  },\n}"
 expand = false
 
 [[snippets]]
 id = "jsonc-records"
 language = "jsonc"
-label = "オブジェクト配列"
+label = "Array of objects"
 snippet = "[\n  { \"id\": 1, \"label\": \"First\" },\n  { \"id\": 2, \"label\": \"Second\" },\n]"
 expand = false
 
@@ -374,70 +374,70 @@ expand = false
 [[snippets]]
 id = "toml-package"
 language = "toml"
-label = "package 定義"
+label = "Package definition"
 snippet = "[package]\nname = \"example\"\nversion = \"0.1.0\"\nedition = \"2024\""
 expand = false
 
 [[snippets]]
 id = "toml-deps"
 language = "toml"
-label = "依存関係"
+label = "Dependencies"
 snippet = "[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }"
 expand = false
 
 [[snippets]]
 id = "toml-dev-deps"
 language = "toml"
-label = "開発用依存関係"
+label = "Dev dependencies"
 snippet = "[dev-dependencies]\npretty_assertions = \"1\""
 expand = false
 
 [[snippets]]
 id = "toml-app"
 language = "toml"
-label = "アプリ設定"
+label = "App settings"
 snippet = "[app]\nname = \"Example\"\ntheme = \"system\"\nautosave = true"
 expand = false
 
 [[snippets]]
 id = "toml-server"
 language = "toml"
-label = "サーバー設定"
+label = "Server settings"
 snippet = "[server]\nhost = \"127.0.0.1\"\nport = 8080"
 expand = false
 
 [[snippets]]
 id = "toml-logging"
 language = "toml"
-label = "ログ設定"
+label = "Logging settings"
 snippet = "[logging]\nlevel = \"info\"\nformat = \"pretty\""
 expand = false
 
 [[snippets]]
 id = "toml-array"
 language = "toml"
-label = "文字列配列"
+label = "Array of strings"
 snippet = "servers = [\"alpha\", \"beta\", \"gamma\"]"
 expand = false
 
 [[snippets]]
 id = "toml-table-array"
 language = "toml"
-label = "テーブル配列"
+label = "Array of tables"
 snippet = "[[profiles]]\nname = \"default\"\nenabled = true\n\n[[profiles]]\nname = \"safe\"\nenabled = false"
 expand = false
 
 [[snippets]]
 id = "toml-nested"
 language = "toml"
-label = "階層設定"
+label = "Hierarchical settings"
 snippet = "[editor]\n[editor.font]\nfamily = \"monospace\"\nsize = 14"
 expand = false
 
 [[snippets]]
 id = "toml-paths"
 language = "toml"
-label = "パス設定"
+label = "Path settings"
 snippet = "[paths]\nconfig = \"~/.config/example\"\ndata = \"~/.local/share/example\""
 expand = false
 
@@ -447,28 +447,28 @@ expand = false
 [[snippets]]
 id = "yaml-mapping"
 language = "yaml"
-label = "基本マッピング"
+label = "Basic mapping"
 snippet = "name: example\nenabled: true\nversion: 1.0.0"
 expand = false
 
 [[snippets]]
 id = "yaml-sequence"
 language = "yaml"
-label = "リスト"
+label = "List"
 snippet = "items:\n  - alpha\n  - beta\n  - gamma"
 expand = false
 
 [[snippets]]
 id = "yaml-nested"
 language = "yaml"
-label = "ネストした設定"
+label = "Nested settings"
 snippet = "app:\n  name: Example\n  version: 1.0.0\n  settings:\n    autosave: true"
 expand = false
 
 [[snippets]]
 id = "yaml-server"
 language = "yaml"
-label = "サーバー設定"
+label = "Server settings"
 snippet = "server:\n  host: 127.0.0.1\n  port: 8080"
 expand = false
 
@@ -489,29 +489,29 @@ expand = false
 [[snippets]]
 id = "yaml-environment"
 language = "yaml"
-label = "環境設定"
+label = "Environment settings"
 snippet = "environment:\n  APP_ENV: development\n  LOG_LEVEL: info"
 expand = false
 
 [[snippets]]
 id = "yaml-anchors"
 language = "yaml"
-label = "アンカーとエイリアス"
+label = "Anchors and aliases"
 snippet = "defaults: &defaults\n  retries: 3\n  timeout: 10\nworker:\n  <<: *defaults\n  name: worker-1"
 expand = false
 
 [[snippets]]
 id = "yaml-profiles"
 language = "yaml"
-label = "設定プロファイル"
+label = "Settings profile"
 snippet = "- name: development\n  debug: true\n- name: production\n  debug: false"
 expand = false
 
 [[snippets]]
 id = "yaml-comments"
 language = "yaml"
-label = "コメント付き設定"
-snippet = "# アプリケーション設定\nname: example # 表示名\n# 自動保存\nautosave: true"
+label = "Settings with comments"
+snippet = "# Application settings\nname: example # Display name\n# Auto-save\nautosave: true"
 expand = false
 
 # =====================================================================================
@@ -527,64 +527,64 @@ expand = false
 [[snippets]]
 id = "lua-vars"
 language = "lua"
-label = "ローカル変数"
+label = "Local variables"
 snippet = "local name = \"Lua\"\nlocal version = 5.4\nprint(name, version)"
 expand = false
 
 [[snippets]]
 id = "lua-function"
 language = "lua"
-label = "関数定義"
+label = "Function definition"
 snippet = "local function greet(name)\n    name = name or \"World\"\n    print(\"Hello, \" .. name .. \"!\")\nend"
 expand = false
 
 [[snippets]]
 id = "lua-table"
 language = "lua"
-label = "テーブル定義"
+label = "Table definition"
 snippet = "local config = {\n    name = \"Example\",\n    enabled = true,\n    retries = 3,\n}"
 expand = false
 
 [[snippets]]
 id = "lua-for"
 language = "lua"
-label = "数値 for ループ"
+label = "Numeric for loop"
 snippet = "for i = 1, 10 do\n    print(i)\nend"
 expand = false
 
 [[snippets]]
 id = "lua-pairs"
 language = "lua"
-label = "テーブルの走査"
+label = "Iterate over table"
 snippet = "for key, value in pairs(config) do\n    print(key, value)\nend"
 expand = false
 
 [[snippets]]
 id = "lua-condition"
 language = "lua"
-label = "条件分岐"
+label = "Conditional"
 snippet = "if enabled then\n    print(\"Enabled\")\nelse\n    print(\"Disabled\")\nend"
 expand = false
 
 [[snippets]]
 id = "lua-module"
 language = "lua"
-label = "モジュール雛形"
+label = "Module template"
 snippet = "local M = {}\n\nfunction M.run()\n    print(\"Module running\")\nend\n\nreturn M"
 expand = false
 
 [[snippets]]
 id = "lua-pcall"
 language = "lua"
-label = "pcall による例外捕捉"
+label = "Error handling with pcall"
 snippet = "local ok, result = pcall(function()\n    return risky_operation()\nend)\nif not ok then\n    io.stderr:write(tostring(result), \"\\n\")\nend"
 expand = false
 
 [[snippets]]
 id = "lua-main"
 language = "lua"
-label = "main 関数"
-snippet = "local function main()\n    print(\"処理を開始します\")\nend\nmain()"
+label = "main function"
+snippet = "local function main()\n    print(\"Starting process\")\nend\nmain()"
 expand = false
 
 # =====================================================================================
@@ -593,71 +593,71 @@ expand = false
 [[snippets]]
 id = "plain-text-title"
 language = "plain-text"
-label = "タイトル"
-snippet = "タイトル\n======\n\n"
+label = "Title"
+snippet = "Title\n=====\n\n"
 expand = false
 
 [[snippets]]
 id = "plain-text-todo"
 language = "plain-text"
-label = "TODO リスト"
-snippet = "TODO\n- [ ] 作業項目 1\n- [ ] 作業項目 2\n- [ ] 作業項目 3"
+label = "TODO list"
+snippet = "TODO\n- [ ] Task 1\n- [ ] Task 2\n- [ ] Task 3"
 expand = false
 
 [[snippets]]
 id = "plain-text-meeting"
 language = "plain-text"
-label = "会議メモ"
-snippet = "会議メモ\n日時:\n参加者:\n議題:\n決定事項:\n次のアクション:"
+label = "Meeting notes"
+snippet = "Meeting Notes\nDate:\nAttendees:\nAgenda:\nDecisions:\nNext actions:"
 expand = false
 
 [[snippets]]
 id = "plain-text-daily"
 language = "plain-text"
-label = "日報"
-snippet = "日付:\n\n今日やること:\n- \n\n実施したこと:\n- \n\nメモ:"
+label = "Daily report"
+snippet = "Date:\n\nToday's plan:\n- \n\nCompleted:\n- \n\nNotes:"
 expand = false
 
 [[snippets]]
 id = "plain-text-bug"
 language = "plain-text"
-label = "不具合報告"
-snippet = "不具合:\n発生環境:\n再現手順:\n期待する結果:\n実際の結果:\nログ:"
+label = "Bug report"
+snippet = "Bug:\nEnvironment:\nSteps to reproduce:\nExpected result:\nActual result:\nLogs:"
 expand = false
 
 [[snippets]]
 id = "plain-text-checklist"
 language = "plain-text"
-label = "確認リスト"
-snippet = "確認項目\n[ ] 項目 1\n[ ] 項目 2\n[ ] 項目 3"
+label = "Checklist"
+snippet = "Checklist\n[ ] Item 1\n[ ] Item 2\n[ ] Item 3"
 expand = false
 
 [[snippets]]
 id = "plain-text-contact"
 language = "plain-text"
-label = "連絡先メモ"
-snippet = "名前:\n所属:\nメール:\n電話:\n備考:"
+label = "Contact note"
+snippet = "Name:\nOrganization:\nEmail:\nPhone:\nNotes:"
 expand = false
 
 [[snippets]]
 id = "plain-text-changelog"
 language = "plain-text"
-label = "変更記録"
-snippet = "変更履歴\n日付:\n変更内容:\n影響範囲:\n確認結果:"
+label = "Changelog"
+snippet = "Changelog\nDate:\nChanges:\nImpact:\nVerification:"
 expand = false
 
 [[snippets]]
 id = "plain-text-decision"
 language = "plain-text"
-label = "意思決定記録"
-snippet = "決定事項:\n背景:\n選択肢:\n判断理由:\n見直し条件:"
+label = "Decision record"
+snippet = "Decision:\nContext:\nOptions:\nRationale:\nReview criteria:"
 expand = false
 
 [[snippets]]
 id = "plain-text-blank"
 language = "plain-text"
-label = "汎用テキスト"
-snippet = "ここにテキストを入力"
+label = "General text"
+snippet = "Enter text here"
 expand = false
 
 # ==================================================================================
@@ -673,21 +673,21 @@ expand = false
 [[snippets]]
 id = "python-main"
 language = "python"
-label = "Python エントリポイント"
+label = "Python entry point"
 snippet = "if __name__ == \"__main__\":\n    main()"
 expand = false
 
 [[snippets]]
 id = "python-function"
 language = "python"
-label = "型ヒント付き関数"
+label = "Function with type hints"
 snippet = "def greet(name: str = \"World\") -> str:\n    return f\"Hello, {name}!\""
 expand = false
 
 [[snippets]]
 id = "python-class"
 language = "python"
-label = "クラス定義"
+label = "Class definition"
 snippet = "class Example:\n    def __init__(self, name: str) -> None:\n        self.name = name"
 expand = false
 
@@ -701,28 +701,28 @@ expand = false
 [[snippets]]
 id = "python-pathlib"
 language = "python"
-label = "pathlib ファイル操作"
+label = "File operations with pathlib"
 snippet = "from pathlib import Path\n\npath = Path(\"data\") / \"input.txt\"\nif path.is_file():\n    print(path.read_text(encoding=\"utf-8\"))"
 expand = false
 
 [[snippets]]
 id = "python-try"
 language = "python"
-label = "例外処理"
-snippet = "try:\n    value = int(raw_value)\nexcept ValueError as exc:\n    print(f\"数値に変換できません: {exc}\")"
+label = "Error handling"
+snippet = "try:\n    value = int(raw_value)\nexcept ValueError as exc:\n    print(f\"Cannot convert to integer: {exc}\")"
 expand = false
 
 [[snippets]]
 id = "python-comprehension"
 language = "python"
-label = "リスト内包表記"
+label = "List comprehension"
 snippet = "squares = [n * n for n in numbers if n > 0]"
 expand = false
 
 [[snippets]]
 id = "python-open"
 language = "python"
-label = "ファイル読み込み"
+label = "Read file"
 snippet = "with open(\"input.txt\", \"r\", encoding=\"utf-8\") as file:\n    content = file.read()"
 expand = false
 
@@ -730,7 +730,7 @@ expand = false
 id = "python-logging"
 language = "python"
 label = "logging"
-snippet = "import logging\n\nlogging.basicConfig(level=logging.INFO)\nlogger = logging.getLogger(__name__)\nlogger.info(\"処理を開始します\")"
+snippet = "import logging\n\nlogging.basicConfig(level=logging.INFO)\nlogger = logging.getLogger(__name__)\nlogger.info(\"Starting process\")"
 expand = false
 
 # ================================================================================
@@ -746,63 +746,63 @@ expand = false
 [[snippets]]
 id = "rust-function"
 language = "rust"
-label = "関数定義"
+label = "Function definition"
 snippet = "fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}"
 expand = false
 
 [[snippets]]
 id = "rust-struct"
 language = "rust"
-label = "構造体"
+label = "Struct"
 snippet = "#[derive(Debug, Clone)]\nstruct User {\n    name: String,\n    active: bool,\n}"
 expand = false
 
 [[snippets]]
 id = "rust-enum"
 language = "rust"
-label = "列挙型"
+label = "Enum"
 snippet = "#[derive(Debug)]\nenum Status {\n    Ready,\n    Running,\n    Failed(String),\n}"
 expand = false
 
 [[snippets]]
 id = "rust-option"
 language = "rust"
-label = "Option の処理"
+label = "Handling Option"
 snippet = "let value: Option<&str> = Some(\"hello\");\nif let Some(text) = value {\n    println!(\"{text}\");\n}"
 expand = false
 
 [[snippets]]
 id = "rust-result"
 language = "rust"
-label = "Result を返す関数"
+label = "Function returning Result"
 snippet = "fn read_config() -> Result<String, std::io::Error> {\n    std::fs::read_to_string(\"config.toml\")\n}"
 expand = false
 
 [[snippets]]
 id = "rust-iterator"
 language = "rust"
-label = "イテレータ"
+label = "Iterator"
 snippet = "let doubled: Vec<_> = values.iter().map(|n| n * 2).collect();"
 expand = false
 
 [[snippets]]
 id = "rust-match"
 language = "rust"
-label = "match 分岐"
-snippet = "match status {\n    200..=299 => println!(\"成功\"),\n    400..=499 => println!(\"クライアントエラー\"),\n    _ => println!(\"その他\"),\n}"
+label = "match statement"
+snippet = "match status {\n    200..=299 => println!(\"Success\"),\n    400..=499 => println!(\"Client error\"),\n    _ => println!(\"Other\"),\n}"
 expand = false
 
 [[snippets]]
 id = "rust-test"
 language = "rust"
-label = "ユニットテスト"
+label = "Unit test"
 snippet = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds_numbers() {\n        assert_eq!(2 + 2, 4);\n    }\n}"
 expand = false
 
 [[snippets]]
 id = "rust-error"
 language = "rust"
-label = "? によるエラー伝播"
+label = "Error propagation with ?"
 snippet = "fn run() -> Result<(), Box<dyn std::error::Error>> {\n    let text = std::fs::read_to_string(\"input.txt\")?;\n    println!(\"{text}\");\n    Ok(())\n}"
 expand = false
 
@@ -819,14 +819,14 @@ expand = false
 [[snippets]]
 id = "typescript-function"
 language = "typescript"
-label = "型注釈付き関数"
+label = "Function with type annotations"
 snippet = "function greet(name: string = \"World\"): string {\n    return `Hello, ${name}!`;\n}"
 expand = false
 
 [[snippets]]
 id = "typescript-arrow"
 language = "typescript"
-label = "アロー関数"
+label = "Arrow function"
 snippet = "const add = (a: number, b: number): number => a + b;"
 expand = false
 
@@ -840,43 +840,43 @@ expand = false
 [[snippets]]
 id = "typescript-union"
 language = "typescript"
-label = "ユニオン型"
+label = "Union type"
 snippet = "type Status = \"idle\" | \"loading\" | \"success\" | \"error\";"
 expand = false
 
 [[snippets]]
 id = "typescript-async"
 language = "typescript"
-label = "async / await と fetch"
+label = "async/await and fetch"
 snippet = "async function fetchData(url: string): Promise<unknown> {\n    const response = await fetch(url);\n    if (!response.ok) throw new Error(`HTTP ${response.status}`);\n    return response.json();\n}"
 expand = false
 
 [[snippets]]
 id = "typescript-try"
 language = "typescript"
-label = "例外処理"
-snippet = "try {\n    await performTask();\n} catch (error) {\n    console.error(\"処理に失敗しました\", error);\n}"
+label = "Error handling"
+snippet = "try {\n    await performTask();\n} catch (error) {\n    console.error(\"Operation failed\", error);\n}"
 expand = false
 
 [[snippets]]
 id = "typescript-map"
 language = "typescript"
-label = "配列 map"
+label = "Array map"
 snippet = "const labels = items.map((item) => item.label);"
 expand = false
 
 [[snippets]]
 id = "typescript-class"
 language = "typescript"
-label = "クラス定義"
+label = "Class definition"
 snippet = "class Counter {\n    constructor(private value = 0) {}\n    increment(): number {\n        return ++this.value;\n    }\n}"
 expand = false
 
 [[snippets]]
 id = "typescript-main"
 language = "typescript"
-label = "main 関数"
-snippet = "function main(): void {\n    console.log(\"処理を開始します\");\n}\n\nmain();"
+label = "main function"
+snippet = "function main(): void {\n    console.log(\"Starting process\");\n}\n\nmain();"
 expand = false
 
 # ================================================================================================
@@ -892,14 +892,14 @@ expand = false
 [[snippets]]
 id = "cpp-function"
 language = "cpp"
-label = "関数定義"
+label = "Function definition"
 snippet = "int add(int a, int b) {\n    return a + b;\n}"
 expand = false
 
 [[snippets]]
 id = "cpp-class"
 language = "cpp"
-label = "クラス定義"
+label = "Class definition"
 snippet = "class User {\npublic:\n    explicit User(std::string name) : name_(std::move(name)) {}\n    const std::string& name() const { return name_; }\nprivate:\n    std::string name_;\n};"
 expand = false
 
@@ -913,7 +913,7 @@ expand = false
 [[snippets]]
 id = "cpp-range"
 language = "cpp"
-label = "範囲 for"
+label = "Range-based for"
 snippet = "for (const auto& item : items) {\n    std::cout << item << '\\n';\n}"
 expand = false
 
@@ -934,87 +934,87 @@ expand = false
 [[snippets]]
 id = "cpp-lambda"
 language = "cpp"
-label = "ラムダ式"
+label = "Lambda"
 snippet = "auto square = [](int value) { return value * value; };"
 expand = false
 
 [[snippets]]
 id = "cpp-try"
 language = "cpp"
-label = "例外処理"
+label = "Error handling"
 snippet = "try {\n    perform_task();\n} catch (const std::exception& error) {\n    std::cerr << error.what() << '\\n';\n}"
 expand = false
 
 [[snippets]]
 id = "cpp-guard"
 language = "cpp"
-label = "ヘッダガード"
-snippet = "#ifndef EXAMPLE_HPP\n#define EXAMPLE_HPP\n\n// 宣言をここに記述\n\n#endif // EXAMPLE_HPP"
+label = "Header guard"
+snippet = "#ifndef EXAMPLE_HPP\n#define EXAMPLE_HPP\n\n// Declarations go here\n\n#endif // EXAMPLE_HPP"
 expand = false
 
 # ==========================================================================================
-#   環境変数 / alias (abbr) / PATH
+#   Environment variables / alias (abbr) / PATH
 # ==========================================================================================
 [[snippets]]
 id = "bash-config-env"
 language = "bash"
-label = "環境変数設定"
+label = "Environment variables"
 snippet = "export EDITOR=\"nvim\"\nexport PAGER=\"less\""
 expand = false
 
 [[snippets]]
 id = "bash-config-alias"
 language = "bash"
-label = "alias設定"
+label = "Aliases"
 snippet = "alias ll='ls -lah'\nalias gs='git status'"
 expand = false
 
 [[snippets]]
 id = "bash-config-path"
 language = "bash"
-label = "PATH 追加設定"
+label = "Add to PATH"
 snippet = "case \":$PATH:\" in\n  *\":$HOME/.local/bin:\"*) ;;\n  *) export PATH=\"$HOME/.local/bin:$PATH\" ;;\nesac"
 expand = false
 
 [[snippets]]
 id = "fish-config-env"
 language = "fish"
-label = "環境変数設定"
+label = "Environment variables"
 snippet = "set -gx EDITOR nvim\nset -gx PAGER less"
 expand = false
 
 [[snippets]]
 id = "fish-config-abbr"
 language = "fish"
-label = "abbr設定"
+label = "Abbreviations"
 snippet = "abbr --add ll 'ls -lah'\nabbr --add gs 'git status'"
 expand = false
 
 [[snippets]]
 id = "fish-config-path"
 language = "fish"
-label = "PATH 追加設定"
+label = "Add to PATH"
 snippet = "fish_add_path --prepend $HOME/.local/bin"
 expand = false
 
 [[snippets]]
 id = "zsh-config-env"
 language = "zsh"
-label = "環境変数設定"
+label = "Environment variables"
 snippet = "export EDITOR=\"nvim\"\nexport PAGER=\"less\""
 expand = false
 
 [[snippets]]
 id = "zsh-config-alias"
 language = "zsh"
-label = "alias設定"
+label = "Aliases"
 snippet = "alias ll='ls -lah'\nalias gs='git status'"
 expand = false
 
 [[snippets]]
 id = "zsh-config-path"
 language = "zsh"
-label = "PATH 追加設定"
+label = "Add to PATH"
 snippet = "typeset -U path\npath=(\"$HOME/.local/bin\" $path)"
 expand = false
 
@@ -1024,139 +1024,139 @@ expand = false
 [[snippets]]
 id = "markdown-heading"
 language = "markdown"
-label = "見出しと本文"
-snippet = "## ${1:見出し}\n\n${0:本文}"
+label = "Heading and text"
+snippet = "## ${1:Heading}\n\n${0:Body}"
 expand = true
 
 [[snippets]]
 id = "markdown-frontmatter"
 language = "markdown"
 label = "YAML Front Matter"
-snippet = "---\ntitle: \"${1:タイトル}\"\ndate: ${2:YYYY-MM-DD}\ntags: [${3:tag}]\n---\n\n${0:本文}"
+snippet = "---\ntitle: \"${1:Title}\"\ndate: ${2:YYYY-MM-DD}\ntags: [${3:tag}]\n---\n\n${0:Body}"
 expand = true
 
 [[snippets]]
 id = "markdown-link"
 language = "markdown"
-label = "リンク"
-snippet = "[${1:リンクテキスト}](${2:https://example.com})"
+label = "Link"
+snippet = "[${1:Link text}](${2:https://example.com})"
 expand = true
 
 [[snippets]]
 id = "markdown-image"
 language = "markdown"
-label = "画像"
-snippet = "![${1:代替テキスト}](${2:画像パス})"
+label = "Image"
+snippet = "![${1:Alt text}](${2:image-path})"
 expand = true
 
 [[snippets]]
 id = "markdown-table"
 language = "markdown"
-label = "表"
-snippet = "| ${1:列1} | ${2:列2} |\n| --- | --- |\n| ${3:値} | ${4:値} |"
+label = "Table"
+snippet = "| ${1:Column 1} | ${2:Column 2} |\n| --- | --- |\n| ${3:Value} | ${4:Value} |"
 expand = true
 
 [[snippets]]
 id = "markdown-tasks"
 language = "markdown"
-label = "タスクリスト"
-snippet = "- [ ] ${1:未完了タスク}\n- [ ] ${2:未完了タスク}\n- [x] ${3:完了タスク}"
+label = "Task list"
+snippet = "- [ ] ${1:Incomplete task}\n- [ ] ${2:Incomplete task}\n- [x] ${3:Completed task}"
 expand = true
 
 [[snippets]]
 id = "markdown-quote"
 language = "markdown"
-label = "引用"
-snippet = "> ${1:引用文}\n>\n> — ${2:出典}"
+label = "Blockquote"
+snippet = "> ${1:Quote}\n>\n> — ${2:Source}"
 expand = true
 
 [[snippets]]
 id = "markdown-fence"
 language = "markdown"
-label = "コードブロック"
-snippet = "``` ${1:言語}\n${0:コード}\n```"
+label = "Code block"
+snippet = "``` ${1:language}\n${0:code}\n```"
 expand = true
 
 [[snippets]]
 id = "markdown-inline-code"
 language = "markdown"
-label = "インラインコード"
-snippet = "`${1:コード}`"
+label = "Inline code"
+snippet = "`${1:code}`"
 expand = true
 
 [[snippets]]
 id = "markdown-bold"
 language = "markdown"
-label = "太字"
-snippet = "**${1:強調する文字列}**"
+label = "Bold"
+snippet = "**${1:Bold text}**"
 expand = true
 
 [[snippets]]
 id = "markdown-italic"
 language = "markdown"
-label = "斜体"
-snippet = "*${1:強調する文字列}*"
+label = "Italic"
+snippet = "*${1:Italic text}*"
 expand = true
 
 [[snippets]]
 id = "markdown-strike"
 language = "markdown"
-label = "取り消し線"
-snippet = "~~${1:取り消し線}~~"
+label = "Strikethrough"
+snippet = "~~${1:Strikethrough text}~~"
 expand = true
 
 [[snippets]]
 id = "markdown-hr"
 language = "markdown"
-label = "水平線"
-snippet = "本文\n\n---\n\n${0:次の内容}"
+label = "Horizontal rule"
+snippet = "Body\n\n---\n\n${0:Next section}"
 expand = true
 
 [[snippets]]
 id = "markdown-unordered"
 language = "markdown"
-label = "箇条書き"
-snippet = "- ${1:項目1}\n- ${2:項目2}\n  - ${3:子項目}"
+label = "Unordered list"
+snippet = "- ${1:Item 1}\n- ${2:Item 2}\n  - ${3:Subitem}"
 expand = true
 
 [[snippets]]
 id = "markdown-ordered"
 language = "markdown"
-label = "番号付きリスト"
-snippet = "1. ${1:最初の項目}\n2. ${2:次の項目}\n3. ${3:最後の項目}"
+label = "Ordered list"
+snippet = "1. ${1:First item}\n2. ${2:Next item}\n3. ${3:Last item}"
 expand = true
 
 [[snippets]]
 id = "markdown-details"
 language = "markdown"
-label = "折りたたみ詳細"
-snippet = "<details>\n<summary>${1:概要}</summary>\n\n${0:詳細}\n\n</details>"
+label = "Collapsible details"
+snippet = "<details>\n<summary>${1:Summary}</summary>\n\n${0:Details}\n\n</details>"
 expand = true
 
 [[snippets]]
 id = "markdown-footnote"
 language = "markdown"
-label = "脚注"
-snippet = "本文${1:[^1]}\n\n[^1]: ${0:脚注の内容}"
+label = "Footnote"
+snippet = "Body${1:[^1]}\n\n[^1]: ${0:Footnote text}"
 expand = true
 
 [[snippets]]
 id = "markdown-definition"
 language = "markdown"
-label = "定義リスト"
-snippet = "${1:用語}\n:   ${0:定義}"
+label = "Definition list"
+snippet = "${1:Term}\n:   ${0:Definition}"
 expand = true
 
 [[snippets]]
 id = "markdown-callout"
 language = "markdown"
-label = "コールアウト"
-snippet = "> [!${1:NOTE}]\n> ${0:補足内容}"
+label = "Callout"
+snippet = "> [!${1:NOTE}]\n> ${0:Additional details}"
 expand = true
 
 [[snippets]]
 id = "markdown-mermaid"
 language = "markdown"
-label = "Mermaid フローチャート"
-snippet = "```mermaid\nflowchart TD\n    A[${1:開始}] --> B[${2:処理}]\n    B --> C[${0:終了}]\n```"
+label = "Mermaid flowchart"
+snippet = "```mermaid\nflowchart TD\n    A[${1:Start}] --> B[${2:Process}]\n    B --> C[${0:End}]\n```"
 expand = true
