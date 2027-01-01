@@ -37,13 +37,13 @@ node scripts/generate-license-inventory.mjs
 | caseless | 0.2.2 | MIT |
 | cc | 1.16.0 | MIT OR Apache-2.0 |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
-| chardetng | 0.1.17 | Apache-2.0 OR MIT |
+| chardetng | 1.0.0 | Apache-2.0 OR MIT |
 | clap | 4.6.10 | MIT OR Apache-2.0 |
 | clap_builder | 4.6.10 | MIT OR Apache-2.0 |
 | clap_derive | 4.6.9 | MIT OR Apache-2.0 |
 | clap_lex | 1.1.2 | MIT OR Apache-2.0 |
 | colorchoice | 1.0.6 | MIT OR Apache-2.0 |
-| comrak | 1.4.0 | BSD-2-Clause |
+| comrak | 1.5.0 | BSD-2-Clause |
 | core_detect | 1.0.0 | MIT/Apache-2.0 |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 |
 | cssparser | 0.38.0 | MPL-2.0 |

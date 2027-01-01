@@ -162,9 +162,9 @@ fn decode_bytes(bytes: &[u8]) -> Result<(String, String, bool, bool), String> {
         return Ok((utf8.to_string(), "UTF-8".to_string(), false, false));
     }
 
-    let mut detector = EncodingDetector::new();
+    let mut detector = EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
     detector.feed(bytes, true);
-    let guessed = detector.guess(Some(b"ja"), true);
+    let guessed = detector.guess(Some(b"ja"), chardetng::Utf8Detection::Allow);
 
     let (target_enc, enc_name) = if guessed == SHIFT_JIS {
         (SHIFT_JIS, "Shift_JIS")
