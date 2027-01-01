@@ -21,7 +21,7 @@ node scripts/generate-license-inventory.mjs
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | adler32furious | 0.1.2 | MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
-| ammonia | 4.2.8 | MIT OR Apache-2.0 |
+| ammonia | 4.2.9 | MIT OR Apache-2.0 |
 | anstream | 1.0.1 | MIT OR Apache-2.0 |
 | anstyle | 1.0.15 | MIT OR Apache-2.0 |
 | anstyle-parse | 1.0.1 | MIT OR Apache-2.0 |
