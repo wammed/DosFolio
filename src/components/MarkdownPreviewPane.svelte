@@ -873,6 +873,15 @@
     background: var(--df-color-surface);
   }
 
+  .preview-body :global(.task-list-item) {
+    list-style: none;
+  }
+
+  .preview-body :global(.task-list-item > input[type="checkbox"]) {
+    margin: 0 0.45em 0 -1.25em;
+    vertical-align: middle;
+  }
+
   .preview-body :global(.markdown-alert) {
     padding: 8px 12px;
     margin: 10px 0;

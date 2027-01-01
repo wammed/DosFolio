@@ -18,6 +18,7 @@ pub fn render_markdown(markdown: &str) -> String {
     options.extension.math_dollars = true;
     options.extension.math_code = true;
     options.render.sourcepos = true;
+    options.render.tasklist_classes = true;
     options.render.r#unsafe = true;
 
     let raw_html = markdown_to_html(markdown, &options);
@@ -29,7 +30,44 @@ pub fn sanitize_html(raw_html: &str) -> String {
     builder.add_generic_attributes(["data-sourcepos", "id", "class"]);
     builder.add_tag_attributes("span", ["data-math-style"]);
     builder.add_tag_attributes("code", ["data-math-style"]);
-    builder.clean(raw_html).to_string()
+    // D27: Allow GitHub-style task list checkboxes only (`<input type="checkbox" disabled [checked]>`).
+    builder.add_tags(["input"]);
+    builder.add_tag_attributes("input", ["type", "disabled", "checked"]);
+    builder.add_tag_attribute_values("input", "type", ["checkbox"]);
+    builder.set_tag_attribute_value("input", "disabled", "");
+    let cleaned = builder.clean(raw_html).to_string();
+    strip_non_checkbox_inputs(&cleaned)
+}
+
+/// Removes any `<input ...>` tag emitted by ammonia that lacks `type="checkbox"`.
+/// HTML `<input>` without `type` defaults to a text box, so non-checkbox inputs
+/// (e.g. raw `<input type="text">` or `<input name="x">`) must be removed completely.
+fn strip_non_checkbox_inputs(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(pos) = rest.find("<input") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        // Ensure it's the `<input` element itself (followed by whitespace, `>`, or `/`).
+        let next_char = after.as_bytes().get(6).copied();
+        let is_input_tag = matches!(next_char, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/'));
+        if !is_input_tag {
+            out.push_str("<input");
+            rest = &after[6..];
+            continue;
+        }
+        let Some(end) = after.find('>') else {
+            // Unclosed tag: drop defensively.
+            return out;
+        };
+        let tag = &after[..=end];
+        if tag.contains("type=\"checkbox\"") {
+            out.push_str(tag);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -120,6 +158,48 @@ Here is a footnote[^1].
         assert!(
             html.contains("href=\"https://example.com\""),
             "missing https href: {html}"
+        );
+    }
+
+    #[test]
+    fn preserves_task_list_checkboxes_and_blocks_other_inputs() {
+        let md = "\
+- [x] Done item
+- [ ] Open item
+
+<input type=\"text\" value=\"x\">
+<input type=\"checkbox\" onclick=\"alert(1)\">
+";
+        let html = render_markdown(md);
+        assert!(
+            html.contains("class=\"task-list-item\""),
+            "task-list-item class missing: {html}"
+        );
+        assert!(
+            html.contains("<input") && html.contains("type=\"checkbox\""),
+            "checkbox missing: {html}"
+        );
+        assert!(
+            html.contains("checked="),
+            "checked attribute missing: {html}"
+        );
+        assert!(
+            html.contains("disabled="),
+            "disabled attribute missing: {html}"
+        );
+        assert!(
+            !html.contains("type=\"text\"") && !html.contains("value=\"x\""),
+            "text input survived: {html}"
+        );
+        // Only the 2 task list checkboxes + the sanitized checkbox should remain (no 4th text input).
+        assert_eq!(
+            html.matches("<input").count(),
+            3,
+            "unexpected input count (text input may have survived): {html}"
+        );
+        assert!(
+            !html.contains("onclick="),
+            "onclick survived on checkbox: {html}"
         );
     }
 }
