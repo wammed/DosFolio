@@ -52,6 +52,8 @@
   let debounceTimer: number | null = null;
   let renderSeq = 0;
   let lastSyncedEl: Element | null = null;
+  let lastSyncedLine: number | null = null;
+  let lastSyncedTargetKey = "";
   let lastRenderedTargetKey = "";
   let lastRenderedMarkdown: string | null = null;
 
@@ -333,6 +335,8 @@
     if (!target) return;
     target.classList.add("df-sync-active");
     lastSyncedEl = target;
+    lastSyncedLine = line;
+    lastSyncedTargetKey = `${targetPath ?? ""}|${targetTitle ?? ""}`;
     target.scrollIntoView({ block: "nearest", behavior: "auto" });
   }
 
@@ -415,9 +419,13 @@
   // React to editor cursor / scroll line changes (D11 edit -> preview sync).
   $effect(() => {
     const line = editorLine;
-    if (!targetClosed) {
-      applyScrollSync(line);
-    }
+    const closed = targetClosed;
+    const key = `${targetPath ?? ""}|${targetTitle ?? ""}`;
+    if (closed) return;
+    if (line === lastSyncedLine && key === lastSyncedTargetKey) return;
+    lastSyncedLine = line;
+    lastSyncedTargetKey = key;
+    applyScrollSync(line);
   });
 
   function handleContainerClick(event: MouseEvent) {

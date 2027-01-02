@@ -201,7 +201,7 @@
     const head = view.state.selection.main.head;
     const line = view.state.doc.lineAt(head);
     cursorPos = { line: line.number, col: head - line.from + 1 };
-    if (docId) {
+    if (docId && editorLineByDocId[docId] !== line.number) {
       editorLineByDocId = { ...editorLineByDocId, [docId]: line.number };
     }
   }
@@ -642,7 +642,9 @@
             updateCursorFromView(update.view, docId);
           } else if (update.selectionSet) {
             const line = update.view.state.doc.lineAt(update.view.state.selection.main.head).number;
-            editorLineByDocId = { ...editorLineByDocId, [docId]: line };
+            if (editorLineByDocId[docId] !== line) {
+              editorLineByDocId = { ...editorLineByDocId, [docId]: line };
+            }
           }
         }),
       ],
@@ -1692,6 +1694,20 @@
   const rightPreviewState = $derived(
     rightActiveTab?.isPreview ? getPreviewRenderState(rightActiveTab) : null,
   );
+  const leftPreviewEditorLine = $derived(
+    leftActiveTab?.isPreview && leftActiveTab.previewTargetDocId
+      ? (editorLineByDocId[leftActiveTab.previewTargetDocId] ?? 1)
+      : 1,
+  );
+  const rightPreviewEditorLine = $derived(
+    rightActiveTab?.isPreview && rightActiveTab.previewTargetDocId
+      ? (editorLineByDocId[rightActiveTab.previewTargetDocId] ?? 1)
+      : 1,
+  );
+  const leftPreviewTargetPath = $derived(leftPreviewState?.targetPath ?? null);
+  const leftPreviewTargetTitle = $derived(leftPreviewState?.targetTitle ?? null);
+  const rightPreviewTargetPath = $derived(rightPreviewState?.targetPath ?? null);
+  const rightPreviewTargetTitle = $derived(rightPreviewState?.targetTitle ?? null);
   const ctxTab = $derived(contextMenu ? tabs.find((t) => t.id === contextMenu?.tabId) : undefined);
 
   async function pollExternalChanges() {
@@ -2346,14 +2362,14 @@
             {:else}
               <MarkdownPreviewPane
                 markdown={leftPreviewState.markdown}
-                targetPath={leftPreviewState.targetPath}
-                targetTitle={leftPreviewState.targetTitle}
+                targetPath={leftPreviewTargetPath}
+                targetTitle={leftPreviewTargetTitle}
                 targetInstanceId={leftPreviewState.targetInstanceId}
-                targetClosed={leftPreviewState.targetClosed}
+                targetClosed={Boolean(leftActiveTab.previewTargetClosed)}
                 follow={Boolean(leftActiveTab.previewFollow)}
                 paired={Boolean(leftActiveTab.previewPaired && !leftActiveTab.previewFollow)}
                 bytes={leftPreviewState.bytes}
-                editorLine={leftPreviewState.editorLine}
+                editorLine={leftPreviewEditorLine}
                 {workspaceRoot}
                 {connected}
                 onToggleFollow={() => togglePreviewFollow(leftActiveTab.id)}
@@ -2540,14 +2556,14 @@
             {:else}
               <MarkdownPreviewPane
                 markdown={rightPreviewState.markdown}
-                targetPath={rightPreviewState.targetPath}
-                targetTitle={rightPreviewState.targetTitle}
+                targetPath={rightPreviewTargetPath}
+                targetTitle={rightPreviewTargetTitle}
                 targetInstanceId={rightPreviewState.targetInstanceId}
-                targetClosed={rightPreviewState.targetClosed}
+                targetClosed={Boolean(rightActiveTab.previewTargetClosed)}
                 follow={Boolean(rightActiveTab.previewFollow)}
                 paired={Boolean(rightActiveTab.previewPaired && !rightActiveTab.previewFollow)}
                 bytes={rightPreviewState.bytes}
-                editorLine={rightPreviewState.editorLine}
+                editorLine={rightPreviewEditorLine}
                 {workspaceRoot}
                 {connected}
                 onToggleFollow={() => togglePreviewFollow(rightActiveTab.id)}
