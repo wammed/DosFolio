@@ -1,11 +1,22 @@
-// Helpers for product Markdown preview: file detection, sourcepos lookup, and link resolution.
+// Helpers for product preview: file detection, sourcepos lookup, and link resolution.
 
 const MARKDOWN_EXT_RE = /\.(md|markdown|mkd|mdown|mdx)$/i;
+const HTML_EXT_RE = /\.(html|htm)$/i;
 
 export function isMarkdownFile(filePath: string | null, title = ""): boolean {
   if (filePath && MARKDOWN_EXT_RE.test(filePath)) return true;
   if (title && MARKDOWN_EXT_RE.test(title)) return true;
   return false;
+}
+
+export function isHtmlFile(filePath: string | null, title = ""): boolean {
+  if (filePath && HTML_EXT_RE.test(filePath)) return true;
+  if (title && HTML_EXT_RE.test(title)) return true;
+  return false;
+}
+
+export function isPreviewableFile(filePath: string | null, title = ""): boolean {
+  return isMarkdownFile(filePath, title) || isHtmlFile(filePath, title);
 }
 
 export interface SourceposRange {

@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld("dosfolio", {
   getImageAllowlist: () => ipcRenderer.invoke("image:get-allowlist"),
   fetchRemoteImage: (params) => ipcRenderer.invoke("image:fetch-remote", params),
   renderMarkdown: (markdown) => ipcRenderer.invoke("sidecar:render-markdown", markdown),
+  renderHtml: (source) => ipcRenderer.invoke("sidecar:render-html", source),
   onSidecarStatus: (callback) => {
     const listener = (_event, status) => callback(status);
     ipcRenderer.on("sidecar:status", listener);

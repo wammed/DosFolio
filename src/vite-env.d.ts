@@ -103,6 +103,11 @@ interface RenderMarkdownResult {
   convertMs: number;
 }
 
+interface RenderHtmlResult {
+  html: string;
+  convertMs: number;
+}
+
 interface RecoveryEntry {
   docId: string;
   path: string | null;
@@ -331,6 +336,7 @@ interface DosFolioBridge {
     sessionAllowPrivateOrigins?: string[];
   }) => Promise<RemoteImageFetchResult>;
   renderMarkdown: (markdown: string) => Promise<RenderMarkdownResult>;
+  renderHtml: (source: string) => Promise<RenderHtmlResult>;
   onSidecarStatus: (callback: (status: SidecarStatus) => void) => () => void;
   getSpikeFile?: () => Promise<SpikeFile | null>;
   markEditorReady?: () => Promise<unknown>;

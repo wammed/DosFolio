@@ -766,6 +766,13 @@ ipcMain.handle("sidecar:render-markdown", async (_event, markdown) => {
   return rpcCall("render_markdown", { markdown });
 });
 
+ipcMain.handle("sidecar:render-html", async (_event, source) => {
+  if (typeof source !== "string") {
+    throw new Error("source must be a string");
+  }
+  return rpcCall("render_html", { source });
+});
+
 app.whenReady().then(() => {
   const dockIconPath = path.join(__dirname, "images", "dosfolio-icon.png");
   if (process.platform === "darwin" && app.dock && fs.existsSync(dockIconPath)) {

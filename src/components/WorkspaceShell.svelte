@@ -7,7 +7,7 @@
   import { createEditorRelocator } from "../spike/relocate";
   import { warmUpPreviewLibraries } from "../spike/preview";
   import { matchCommandFromKeyEvent, type CommandId } from "../lib/commands";
-  import { isMarkdownFile } from "../lib/previewUtils";
+  import { isHtmlFile, isPreviewableFile } from "../lib/previewUtils";
   import {
     GLOBAL_CONFIG_FILES,
     flattenDiagnostics,
@@ -44,6 +44,7 @@
     type DocumentRecord,
   } from "../lib/documentStore";
   import FileTreeNode from "./FileTreeNode.svelte";
+  import HtmlPreviewPane from "./HtmlPreviewPane.svelte";
   import MarkdownPreviewPane from "./MarkdownPreviewPane.svelte";
   import QuickOpenModal from "./QuickOpenModal.svelte";
   import UnsavedCloseModal from "./UnsavedCloseModal.svelte";
@@ -912,16 +913,16 @@
     }
   }
 
-  // [Step 1.6] Preview tab helpers (D10 / D11 / D21 / D33)
+  // [Step 1.6] Preview tab helpers (D10 / D11 / D21 / D33 / D44)
   function findPreviewTab(): EditorTab | undefined {
     return tabs.find((t) => t.isPreview);
   }
 
-  function findOppositeActiveMarkdownTab(previewPane: PaneId): EditorTab | null {
+  function findOppositeActivePreviewableTab(previewPane: PaneId): EditorTab | null {
     const otherPane: PaneId = previewPane === "left" ? "right" : "left";
     const other = getActiveTab(otherPane);
     if (!other || other.isBinary || other.isPreview) return null;
-    return isMarkdownFile(other.path, other.title) ? other : null;
+    return isPreviewableFile(other.path, other.title) ? other : null;
   }
 
   async function openOrFocusPreview() {
@@ -931,7 +932,7 @@
       return;
     }
     const targetPane: PaneId = activePane === "left" ? "right" : "left";
-    const sourceTab = findOppositeActiveMarkdownTab(targetPane);
+    const sourceTab = findOppositeActivePreviewableTab(targetPane);
     const id = `tab-${nextTabSeq++}`;
     const previewTab: EditorTab = {
       id,
@@ -963,16 +964,16 @@
     if (!pTab) return;
     const nextFollow = !pTab.previewFollow;
     if (nextFollow) {
-      const oppMd = findOppositeActiveMarkdownTab(pTab.pane);
+      const oppTab = findOppositeActivePreviewableTab(pTab.pane);
       tabs = tabs.map((t) =>
         t.id === pTab.id
           ? {
               ...t,
               previewFollow: true,
-              previewTargetDocId: oppMd ? oppMd.docId : t.previewTargetDocId,
-              previewTargetPath: oppMd ? oppMd.path : t.previewTargetPath,
-              previewTargetTitle: oppMd ? oppMd.title : t.previewTargetTitle,
-              previewTargetClosed: oppMd ? false : Boolean(t.previewTargetClosed),
+              previewTargetDocId: oppTab ? oppTab.docId : t.previewTargetDocId,
+              previewTargetPath: oppTab ? oppTab.path : t.previewTargetPath,
+              previewTargetTitle: oppTab ? oppTab.title : t.previewTargetTitle,
+              previewTargetClosed: oppTab ? false : Boolean(t.previewTargetClosed),
             }
           : t,
       );
@@ -1044,7 +1045,7 @@
     cm.focus();
   }
 
-  // Keep follow-mode preview tabs synced with the opposite pane's active Markdown tab.
+  // Keep follow-mode preview tabs synced with the opposite pane's active previewable tab.
   $effect(() => {
     void activeTabId.left;
     void activeTabId.right;
@@ -1053,15 +1054,15 @@
     let changed = false;
     const nextTabs = tabs.map((t) => {
       if (!t.isPreview || !t.previewFollow) return t;
-      const oppMd = findOppositeActiveMarkdownTab(t.pane);
-      if (!oppMd) {
-        // Non-Markdown tab in opposite pane: keep showing previous target!
+      const oppTab = findOppositeActivePreviewableTab(t.pane);
+      if (!oppTab) {
+        // Non-previewable tab in opposite pane: keep showing previous target!
         return t;
       }
       if (
-        t.previewTargetDocId === oppMd.docId &&
-        t.previewTargetPath === oppMd.path &&
-        t.previewTargetTitle === oppMd.title &&
+        t.previewTargetDocId === oppTab.docId &&
+        t.previewTargetPath === oppTab.path &&
+        t.previewTargetTitle === oppTab.title &&
         !t.previewTargetClosed
       ) {
         return t;
@@ -1069,9 +1070,9 @@
       changed = true;
       return {
         ...t,
-        previewTargetDocId: oppMd.docId,
-        previewTargetPath: oppMd.path,
-        previewTargetTitle: oppMd.title,
+        previewTargetDocId: oppTab.docId,
+        previewTargetPath: oppTab.path,
+        previewTargetTitle: oppTab.title,
         previewTargetClosed: false,
       };
     });
@@ -2046,21 +2047,34 @@
               <button onclick={() => void handleOpenFile("left")}>Open File…</button>
             </div>
           {:else if leftActiveTab?.isPreview && leftPreviewState}
-            <MarkdownPreviewPane
-              markdown={leftPreviewState.markdown}
-              targetPath={leftPreviewState.targetPath}
-              targetTitle={leftPreviewState.targetTitle}
-              targetInstanceId={leftPreviewState.targetInstanceId}
-              targetClosed={leftPreviewState.targetClosed}
-              follow={Boolean(leftActiveTab.previewFollow)}
-              bytes={leftPreviewState.bytes}
-              editorLine={leftPreviewState.editorLine}
-              {workspaceRoot}
-              {connected}
-              onToggleFollow={() => togglePreviewFollow(leftActiveTab.id)}
-              onOpenRelativeLink={(absPath) => void openFileByPath(absPath, "right")}
-              onJumpToLine={(line) => jumpEditorToLine(leftActiveTab, line)}
-            />
+            {#if isHtmlFile(leftPreviewState.targetPath, leftPreviewState.targetTitle ?? "")}
+              <HtmlPreviewPane
+                source={leftPreviewState.markdown}
+                targetPath={leftPreviewState.targetPath}
+                targetTitle={leftPreviewState.targetTitle}
+                targetClosed={leftPreviewState.targetClosed}
+                follow={Boolean(leftActiveTab.previewFollow)}
+                bytes={leftPreviewState.bytes}
+                {connected}
+                onToggleFollow={() => togglePreviewFollow(leftActiveTab.id)}
+              />
+            {:else}
+              <MarkdownPreviewPane
+                markdown={leftPreviewState.markdown}
+                targetPath={leftPreviewState.targetPath}
+                targetTitle={leftPreviewState.targetTitle}
+                targetInstanceId={leftPreviewState.targetInstanceId}
+                targetClosed={leftPreviewState.targetClosed}
+                follow={Boolean(leftActiveTab.previewFollow)}
+                bytes={leftPreviewState.bytes}
+                editorLine={leftPreviewState.editorLine}
+                {workspaceRoot}
+                {connected}
+                onToggleFollow={() => togglePreviewFollow(leftActiveTab.id)}
+                onOpenRelativeLink={(absPath) => void openFileByPath(absPath, "right")}
+                onJumpToLine={(line) => jumpEditorToLine(leftActiveTab, line)}
+              />
+            {/if}
           {:else if leftActiveTab?.isBinary}
             <div class="binary-pane">
               <p>Binary file — not opened in the editor (D19)</p>
@@ -2214,21 +2228,34 @@
               <button onclick={() => void handleOpenFile("right")}>Open File…</button>
             </div>
           {:else if rightActiveTab?.isPreview && rightPreviewState}
-            <MarkdownPreviewPane
-              markdown={rightPreviewState.markdown}
-              targetPath={rightPreviewState.targetPath}
-              targetTitle={rightPreviewState.targetTitle}
-              targetInstanceId={rightPreviewState.targetInstanceId}
-              targetClosed={rightPreviewState.targetClosed}
-              follow={Boolean(rightActiveTab.previewFollow)}
-              bytes={rightPreviewState.bytes}
-              editorLine={rightPreviewState.editorLine}
-              {workspaceRoot}
-              {connected}
-              onToggleFollow={() => togglePreviewFollow(rightActiveTab.id)}
-              onOpenRelativeLink={(absPath) => void openFileByPath(absPath, "left")}
-              onJumpToLine={(line) => jumpEditorToLine(rightActiveTab, line)}
-            />
+            {#if isHtmlFile(rightPreviewState.targetPath, rightPreviewState.targetTitle ?? "")}
+              <HtmlPreviewPane
+                source={rightPreviewState.markdown}
+                targetPath={rightPreviewState.targetPath}
+                targetTitle={rightPreviewState.targetTitle}
+                targetClosed={rightPreviewState.targetClosed}
+                follow={Boolean(rightActiveTab.previewFollow)}
+                bytes={rightPreviewState.bytes}
+                {connected}
+                onToggleFollow={() => togglePreviewFollow(rightActiveTab.id)}
+              />
+            {:else}
+              <MarkdownPreviewPane
+                markdown={rightPreviewState.markdown}
+                targetPath={rightPreviewState.targetPath}
+                targetTitle={rightPreviewState.targetTitle}
+                targetInstanceId={rightPreviewState.targetInstanceId}
+                targetClosed={rightPreviewState.targetClosed}
+                follow={Boolean(rightActiveTab.previewFollow)}
+                bytes={rightPreviewState.bytes}
+                editorLine={rightPreviewState.editorLine}
+                {workspaceRoot}
+                {connected}
+                onToggleFollow={() => togglePreviewFollow(rightActiveTab.id)}
+                onOpenRelativeLink={(absPath) => void openFileByPath(absPath, "left")}
+                onJumpToLine={(line) => jumpEditorToLine(rightActiveTab, line)}
+              />
+            {/if}
           {:else if rightActiveTab?.isBinary}
             <div class="binary-pane">
               <p>Binary file — not opened in the editor (D19)</p>

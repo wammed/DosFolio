@@ -2,6 +2,7 @@
 
 pub mod editorconfig;
 pub mod fs_io;
+pub mod html;
 pub mod image_policy;
 pub mod markdown;
 pub mod search;
@@ -418,6 +419,31 @@ where
             };
             let t0 = Instant::now();
             let html = markdown::render_markdown(text);
+            let convert_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            HandleOutcome {
+                response: Some(RpcResponse::ok(
+                    id,
+                    json!({
+                        "html": html,
+                        "convertMs": convert_ms,
+                    }),
+                )),
+                should_exit: false,
+            }
+        }
+        "render_html" => {
+            let Some(source) = req.params.get("source").and_then(Value::as_str) else {
+                return HandleOutcome {
+                    response: Some(RpcResponse::err(
+                        id,
+                        -32602,
+                        "Invalid params: missing string field `source`",
+                    )),
+                    should_exit: false,
+                };
+            };
+            let t0 = Instant::now();
+            let html = html::render_html_document(source);
             let convert_ms = t0.elapsed().as_secs_f64() * 1000.0;
             HandleOutcome {
                 response: Some(RpcResponse::ok(
