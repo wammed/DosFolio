@@ -255,10 +255,37 @@
     await openDocumentTab(toPane, doc, true);
   }
 
+  async function removeRecoveryForDocument(docId: string, paths: (string | null | undefined)[]) {
+    const bridge = window.dosfolio;
+    if (!bridge) return;
+    const removedIds = new Set<string>([docId]);
+    try {
+      await bridge.removeRecovery(docId);
+    } catch {
+      // Best-effort cleanup
+    }
+    const matchPaths = new Set(paths.filter((p): p is string => Boolean(p)));
+    if (matchPaths.size === 0) return;
+    try {
+      const { entries } = await bridge.listRecovery();
+      for (const rec of entries) {
+        if (removedIds.has(rec.docId)) continue;
+        if (rec.path && matchPaths.has(rec.path)) {
+          removedIds.add(rec.docId);
+          await bridge.removeRecovery(rec.docId).catch(() => {});
+        }
+      }
+    } catch {
+      // Best-effort orphan cleanup
+    }
+  }
+
   async function reloadExternalDocument(docId: string) {
     const doc = getDocument(docId);
     const bridge = window.dosfolio;
     if (!doc || !doc.path || !bridge) return;
+    const prevPath = doc.path;
+    const prevResolvedPath = doc.resolvedPath;
     try {
       const res = await bridge.readFile(doc.path);
       if (res.kind === "binary") {
@@ -268,7 +295,7 @@
       applyReloadedDocument(docId, res);
       docRevision += 1;
       syncDocumentTabs(docId);
-      void bridge.removeRecovery(docId);
+      void removeRecoveryForDocument(docId, [prevPath, prevResolvedPath, res.path, res.resolvedPath]);
       moveInfo = "Reloaded external changes";
     } catch (err) {
       errorMessage = (err as Error).message;
@@ -843,9 +870,16 @@
         return false;
       }
       if (res.saved) {
+        const prevPath = doc.path;
+        const prevResolvedPath = doc.resolvedPath;
         markDocumentSaved(doc.id, versionToSave, res.hardlinkCount, res.bytes, res.mtimeMs, res.inode);
         syncDocumentTabs(doc.id);
-        void bridge.removeRecovery(doc.id);
+        void removeRecoveryForDocument(doc.id, [
+          prevPath,
+          prevResolvedPath,
+          res.path,
+          res.resolvedPath,
+        ]);
         moveInfo = `Saved (${res.encoding}${doc.bom ? " BOM" : ""} / ${res.eol} / ${res.bytes.toLocaleString()} B)`;
         if (isSettingsFilePath(doc.path)) {
           void reloadSettings("save", resolveConfigFileKey(doc.path, configPaths));
@@ -1870,6 +1904,24 @@
                 recoveryByDocId.get(sTab.docId) ??
                 recoveryByPath.get(sTab.path);
               const doc = restoreFileDocument(file, rec);
+              if (rec && rec.docId !== doc.id) {
+                // Migrate legacy/orphaned recovery record to canonical doc.id (resolvedPath) before removing it.
+                try {
+                  const written = await bridge.writeRecovery({
+                    docId: doc.id,
+                    path: doc.path,
+                    content: doc.content,
+                    diskMtimeMs: doc.path ? doc.mtimeMs : null,
+                    diskBytes: doc.path ? doc.bytes : null,
+                    diskInode: doc.path ? doc.inode : null,
+                  });
+                  if (!written?.skipped) {
+                    await bridge.removeRecovery(rec.docId);
+                  }
+                } catch {
+                  // Best-effort migration
+                }
+              }
               const created = await openDocumentTab(pane, doc, Boolean(sTab.locked), false);
               if (created) {
                 bucket.push(created.id);
