@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chardetng::EncodingDetector;
-use encoding_rs::{EUC_JP, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
+use encoding_rs::{EUC_JP, ISO_2022_JP, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 use serde::Serialize;
 
 pub const BINARY_PROBE_BYTES: usize = 8 * 1024;
@@ -133,6 +133,18 @@ fn detect_bom(bytes: &[u8]) -> Option<(&'static str, usize)> {
     }
 }
 
+fn looks_like_iso_2022_jp(bytes: &[u8]) -> bool {
+    // Match explicit JIS designation sequences only; ANSI CSI (`ESC [`) must not trigger this.
+    bytes.windows(3).any(|w| {
+        matches!(
+            w,
+            [0x1B, 0x24, 0x42] // ESC $ B (JIS X 0208-1983)
+                | [0x1B, 0x24, 0x40] // ESC $ @ (JIS X 0208-1978)
+                | [0x1B, 0x28, 0x4A] // ESC ( J (JIS X 0201 Latin)
+        )
+    }) || bytes.windows(4).any(|w| w == [0x1B, 0x24, 0x28, 0x44]) // ESC $ ( D (JIS X 0212)
+}
+
 fn decode_bytes(bytes: &[u8]) -> Result<(String, String, bool, bool), String> {
     if let Some((enc_name, bom_len)) = detect_bom(bytes) {
         let body = &bytes[bom_len..];
@@ -156,6 +168,14 @@ fn decode_bytes(bytes: &[u8]) -> Result<(String, String, bool, bool), String> {
             _ => unreachable!(),
         };
         return Ok((text, enc_name.to_string(), true, false));
+    }
+
+    if looks_like_iso_2022_jp(bytes) {
+        let (cow, _, had_errors) = ISO_2022_JP.decode(bytes);
+        if had_errors {
+            return Err("Unsupported encoding or corrupted text file".to_string());
+        }
+        return Ok((cow.into_owned(), "ISO-2022-JP".to_string(), false, false));
     }
 
     if let Ok(utf8) = std::str::from_utf8(bytes) {
@@ -286,6 +306,13 @@ fn encode_text(text: &str, encoding: &str, bom: bool) -> Result<Vec<u8>, String>
             let (cow, _, had_unmappable) = EUC_JP.encode(text);
             if had_unmappable {
                 return Err("Text contains characters not representable in EUC-JP".to_string());
+            }
+            Ok(cow.into_owned())
+        }
+        "ISO-2022-JP" => {
+            let (cow, _, had_unmappable) = ISO_2022_JP.encode(text);
+            if had_unmappable {
+                return Err("Text contains characters not representable in ISO-2022-JP".to_string());
             }
             Ok(cow.into_owned())
         }
@@ -881,6 +908,62 @@ mod tests {
         fs::write(&path, b"").unwrap();
         let err = save_file_atomic(&path, "emoji 🚀", "Shift_JIS", false, "LF", false).unwrap_err();
         assert!(err.contains("Shift_JIS"), "unexpected error: {err}");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn detects_and_roundtrips_iso_2022_jp() {
+        let path = unique_temp_path("iso2022jp.txt");
+        let original = "日本語ISO-2022-JPテスト\n2行目です\n";
+        let (encoded, _, err) = ISO_2022_JP.encode(original);
+        assert!(!err);
+        fs::write(&path, &*encoded).unwrap();
+
+        let read = read_file_detected(&path).unwrap();
+        assert_eq!(read.kind, "text");
+        assert_eq!(read.encoding, "ISO-2022-JP");
+        assert!(!read.bom);
+        assert!(!read.encoding_ambiguous);
+        assert_eq!(read.eol, "LF");
+        assert_eq!(read.content, original);
+
+        let updated = "日本語ISO-2022-JP保存\n2行目です\n";
+        let save =
+            save_file_atomic(&path, updated, &read.encoding, read.bom, &read.eol, false).unwrap();
+        assert!(save.saved);
+
+        let reread = read_file_detected(&path).unwrap();
+        assert_eq!(reread.encoding, "ISO-2022-JP");
+        assert!(!reread.encoding_ambiguous);
+        assert_eq!(reread.content, updated);
+
+        let raw_after = fs::read(&path).unwrap();
+        let (expected, _, _) = ISO_2022_JP.encode(updated);
+        assert_eq!(raw_after, expected.as_ref());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn does_not_misdetect_ansi_escape_as_iso_2022_jp() {
+        let path = unique_temp_path("ansi_utf8.txt");
+        let text = "\x1b[31mred\x1b[0m 日本語\n";
+        fs::write(&path, text.as_bytes()).unwrap();
+
+        let read = read_file_detected(&path).unwrap();
+        assert_eq!(read.kind, "text");
+        assert_eq!(read.encoding, "UTF-8");
+        assert!(!read.encoding_ambiguous);
+        assert_eq!(read.content, text);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejects_unmappable_chars_in_iso_2022_jp() {
+        let path = unique_temp_path("unmappable_jis.txt");
+        fs::write(&path, b"").unwrap();
+        let err =
+            save_file_atomic(&path, "emoji 🚀", "ISO-2022-JP", false, "LF", false).unwrap_err();
+        assert!(err.contains("ISO-2022-JP"), "unexpected error: {err}");
         let _ = fs::remove_file(&path);
     }
 
