@@ -74,10 +74,12 @@
     binaryBytes?: number;
     isPreview?: boolean;
     previewFollow?: boolean;
+    previewPaired?: boolean;
     previewTargetDocId?: string | null;
     previewTargetPath?: string | null;
     previewTargetTitle?: string | null;
     previewTargetClosed?: boolean;
+    isWelcome?: boolean;
   }
 
   let { connected, coreVersion, statusDetail, onOpenHarness }: Props = $props();
@@ -100,6 +102,9 @@
   let docRevision = $state(0);
   let editorLineByDocId = $state<Record<string, number>>({});
   const previewLastContentMap = new Map<string, { text: string; bytes: number }>();
+  const lastActiveTabIdByDocAndPane = new Map<string, string>();
+  const welcomeDocIds = new Set<string>();
+  let syncingPair = false;
 
   // [Step 1.2] Workspace, file tree, and fuzzy quick-open state
   let workspaceRoot = $state<string | null>(null);
@@ -679,6 +684,7 @@
     doc: DocumentRecord,
     locked = false,
     shouldFocus = true,
+    isWelcome = false,
   ) {
     const id = `tab-${nextTabSeq++}`;
     const tab: EditorTab = {
@@ -692,9 +698,11 @@
       locked,
       externalState: doc.externalState,
       keepExternalOverride: doc.keepExternalOverride,
+      isWelcome,
     };
     tabs = [...tabs, tab];
     activeTabId = { ...activeTabId, [pane]: id };
+    lastActiveTabIdByDocAndPane.set(`${pane}:${doc.id}`, id);
     if (shouldFocus) {
       activePane = pane;
     }
@@ -713,14 +721,23 @@
     return tab;
   }
 
-  async function openNewTab(pane: PaneId, title: string, _path: string | null, content: string) {
+  async function openNewTab(
+    pane: PaneId,
+    title: string,
+    _path: string | null,
+    content: string,
+    isWelcome = false,
+  ) {
     const enc = effectiveSettings.defaultEncoding;
     const doc = createUntitledDocument(title, content, {
       eol: effectiveSettings.defaultEol,
       encoding: enc === "UTF-8-BOM" ? "UTF-8" : enc,
       bom: enc === "UTF-8-BOM",
     });
-    await openDocumentTab(pane, doc);
+    if (isWelcome) {
+      welcomeDocIds.add(doc.id);
+    }
+    return openDocumentTab(pane, doc, false, true, isWelcome);
   }
 
   async function openBinaryTab(pane: PaneId, file: ReadFileResult) {
@@ -913,9 +930,54 @@
     }
   }
 
-  // [Step 1.6] Preview tab helpers (D10 / D11 / D21 / D33 / D44)
+  // [Step 1.6] Preview tab helpers (D10 / D11 / D21 / D33 / D44 / D45)
+  type PreviewMode = "follow" | "pinned" | "paired";
+
+  interface CreatePreviewTabOptions {
+    pane: PaneId;
+    mode: PreviewMode;
+    targetDocId: string | null;
+    targetPath: string | null;
+    targetTitle: string | null;
+    isWelcome?: boolean;
+    activate?: boolean;
+    focusPane?: boolean;
+  }
+
   function findPreviewTab(): EditorTab | undefined {
-    return tabs.find((t) => t.isPreview);
+    return tabs.find((t) => t.isPreview && t.previewFollow) ?? tabs.find((t) => t.isPreview);
+  }
+
+  function createPreviewTab(opts: CreatePreviewTabOptions): EditorTab {
+    const id = `tab-${nextTabSeq++}`;
+    const previewTab: EditorTab = {
+      id,
+      docId: `preview-${id}`,
+      title: "Preview",
+      path: null,
+      language: "PREVIEW",
+      pane: opts.pane,
+      dirty: false,
+      locked: false,
+      externalState: "none",
+      keepExternalOverride: false,
+      isPreview: true,
+      previewFollow: opts.mode === "follow",
+      previewPaired: opts.mode === "paired",
+      previewTargetDocId: opts.targetDocId,
+      previewTargetPath: opts.targetPath,
+      previewTargetTitle: opts.targetTitle,
+      previewTargetClosed: false,
+      isWelcome: opts.isWelcome,
+    };
+    tabs = [...tabs, previewTab];
+    if (opts.activate !== false) {
+      activeTabId = { ...activeTabId, [opts.pane]: id };
+    }
+    if (opts.focusPane) {
+      activePane = opts.pane;
+    }
+    return previewTab;
   }
 
   function findOppositeActivePreviewableTab(previewPane: PaneId): EditorTab | null {
@@ -933,34 +995,147 @@
     }
     const targetPane: PaneId = activePane === "left" ? "right" : "left";
     const sourceTab = findOppositeActivePreviewableTab(targetPane);
-    const id = `tab-${nextTabSeq++}`;
-    const previewTab: EditorTab = {
-      id,
-      docId: `preview-${id}`,
-      title: "Preview",
-      path: null,
-      language: "PREVIEW",
+    createPreviewTab({
       pane: targetPane,
-      dirty: false,
-      locked: false,
-      externalState: "none",
-      keepExternalOverride: false,
-      isPreview: true,
-      previewFollow: true,
-      previewTargetDocId: sourceTab ? sourceTab.docId : null,
-      previewTargetPath: sourceTab ? sourceTab.path : null,
-      previewTargetTitle: sourceTab ? sourceTab.title : null,
-      previewTargetClosed: false,
-    };
-    tabs = [...tabs, previewTab];
-    activeTabId = { ...activeTabId, [targetPane]: id };
-    activePane = targetPane;
+      mode: "follow",
+      targetDocId: sourceTab ? sourceTab.docId : null,
+      targetPath: sourceTab ? sourceTab.path : null,
+      targetTitle: sourceTab ? sourceTab.title : null,
+      activate: true,
+      focusPane: true,
+    });
     await tick();
     syncAllPaneVisibility();
   }
 
+  async function ensureWelcomePair() {
+    const welcomeTab = await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN, true);
+    const welcomePreview = createPreviewTab({
+      pane: "right",
+      mode: "paired",
+      targetDocId: welcomeTab.docId,
+      targetPath: null,
+      targetTitle: welcomeTab.title,
+      isWelcome: true,
+      activate: true,
+      focusPane: false,
+    });
+    activeTabId = { left: welcomeTab.id, right: welcomePreview.id };
+    activePane = "left";
+    await tick();
+    syncAllPaneVisibility();
+    const cm = viewMap.get(welcomeTab.id);
+    if (cm) {
+      cm.focus();
+      updateCursorFromView(cm, welcomeTab.docId);
+    }
+  }
+
+  async function pairTab(sourceTabId?: string) {
+    const sourceTab = sourceTabId
+      ? tabs.find((t) => t.id === sourceTabId)
+      : getActiveTab(activePane);
+    if (!sourceTab || sourceTab.isBinary || sourceTab.isPreview) {
+      showTransientWarning(activePane, "Select a Markdown or HTML tab to pair with a preview");
+      return;
+    }
+    if (!isPreviewableFile(sourceTab.path, sourceTab.title)) {
+      showTransientWarning(
+        sourceTab.pane,
+        "Only Markdown or HTML tabs can be paired with a preview",
+      );
+      return;
+    }
+
+    const oppositePane: PaneId = sourceTab.pane === "left" ? "right" : "left";
+    const existingPaired = tabs.find(
+      (t) =>
+        t.pane === oppositePane &&
+        t.isPreview &&
+        !t.previewFollow &&
+        Boolean(t.previewPaired) &&
+        t.previewTargetDocId === sourceTab.docId,
+    );
+    if (existingPaired) {
+      activeTabId = { ...activeTabId, [oppositePane]: existingPaired.id };
+      syncPaneVisibility(oppositePane);
+      moveInfo = `Already paired with "${sourceTab.title}"`;
+      return;
+    }
+
+    const oppActive = getActiveTab(oppositePane);
+    const reusable =
+      (oppActive && oppActive.isPreview && !oppActive.previewPaired ? oppActive : undefined) ??
+      tabs.find((t) => t.pane === oppositePane && t.isPreview && t.previewFollow) ??
+      tabs.find((t) => t.pane === oppositePane && t.isPreview && !t.previewPaired);
+
+    if (reusable) {
+      tabs = tabs.map((t) =>
+        t.id === reusable.id
+          ? {
+              ...t,
+              previewFollow: false,
+              previewPaired: true,
+              previewTargetDocId: sourceTab.docId,
+              previewTargetPath: sourceTab.path,
+              previewTargetTitle: sourceTab.title,
+              previewTargetClosed: false,
+            }
+          : t,
+      );
+      activeTabId = { ...activeTabId, [oppositePane]: reusable.id };
+    } else {
+      createPreviewTab({
+        pane: oppositePane,
+        mode: "paired",
+        targetDocId: sourceTab.docId,
+        targetPath: sourceTab.path,
+        targetTitle: sourceTab.title,
+        activate: true,
+        focusPane: false,
+      });
+    }
+
+    await tick();
+    syncAllPaneVisibility();
+    moveInfo = `Paired "${sourceTab.title}" with preview`;
+  }
+
+  function unpairPreviewTab(tabId?: string) {
+    let pTab: EditorTab | undefined;
+    if (tabId) {
+      pTab = tabs.find((t) => t.id === tabId && t.isPreview);
+    } else {
+      const current = getActiveTab(activePane);
+      if (current?.isPreview && current.previewPaired && !current.previewFollow) {
+        pTab = current;
+      } else {
+        const opp = getActiveTab(activePane === "left" ? "right" : "left");
+        if (opp?.isPreview && opp.previewPaired && !opp.previewFollow) {
+          pTab = opp;
+        }
+      }
+    }
+    if (!pTab || !pTab.previewPaired || pTab.previewFollow) {
+      showTransientWarning(activePane, "No paired preview tab selected to unpair");
+      return;
+    }
+    tabs = tabs.map((t) =>
+      t.id === pTab.id ? { ...t, previewFollow: false, previewPaired: false } : t,
+    );
+    moveInfo = pTab.previewTargetTitle
+      ? `Unpaired "${pTab.previewTargetTitle}" (kept as Pinned)`
+      : "Preview unpaired (kept as Pinned)";
+  }
+
   function togglePreviewFollow(tabId?: string) {
-    const pTab = tabId ? tabs.find((t) => t.id === tabId && t.isPreview) : findPreviewTab();
+    let pTab: EditorTab | undefined;
+    if (tabId) {
+      pTab = tabs.find((t) => t.id === tabId && t.isPreview);
+    } else {
+      const active = getActiveTab(activePane);
+      pTab = active?.isPreview ? active : tabs.find((t) => t.isPreview);
+    }
     if (!pTab) return;
     const nextFollow = !pTab.previewFollow;
     if (nextFollow) {
@@ -970,6 +1145,7 @@
           ? {
               ...t,
               previewFollow: true,
+              previewPaired: false,
               previewTargetDocId: oppTab ? oppTab.docId : t.previewTargetDocId,
               previewTargetPath: oppTab ? oppTab.path : t.previewTargetPath,
               previewTargetTitle: oppTab ? oppTab.title : t.previewTargetTitle,
@@ -980,7 +1156,7 @@
       moveInfo = "Preview switched to Follow mode";
     } else {
       tabs = tabs.map((t) =>
-        t.id === pTab.id ? { ...t, previewFollow: false } : t,
+        t.id === pTab.id ? { ...t, previewFollow: false, previewPaired: false } : t,
       );
       moveInfo = pTab.previewTargetTitle
         ? `Preview pinned to "${pTab.previewTargetTitle}"`
@@ -1098,6 +1274,10 @@
       void openOrFocusPreview();
     } else if (command === "preview.toggleFollow") {
       togglePreviewFollow();
+    } else if (command === "preview.pair") {
+      void pairTab();
+    } else if (command === "preview.unpair") {
+      unpairPreviewTab();
     }
   }
 
@@ -1109,10 +1289,74 @@
     executeCommand(cmd);
   }
 
+  function syncPairedOppositePane(sourcePane: PaneId, sourceTab: EditorTab) {
+    if (syncingPair) return;
+    const oppositePane: PaneId = sourcePane === "left" ? "right" : "left";
+    let partner: EditorTab | undefined;
+
+    if (sourceTab.isPreview) {
+      if (!sourceTab.previewPaired || sourceTab.previewFollow || !sourceTab.previewTargetDocId) {
+        return;
+      }
+      const lastId = lastActiveTabIdByDocAndPane.get(
+        `${oppositePane}:${sourceTab.previewTargetDocId}`,
+      );
+      if (lastId) {
+        partner = tabs.find(
+          (t) =>
+            t.id === lastId &&
+            t.pane === oppositePane &&
+            !t.isPreview &&
+            !t.isBinary &&
+            t.docId === sourceTab.previewTargetDocId,
+        );
+      }
+      if (!partner) {
+        partner = tabs.find(
+          (t) =>
+            t.pane === oppositePane &&
+            !t.isPreview &&
+            !t.isBinary &&
+            t.docId === sourceTab.previewTargetDocId,
+        );
+      }
+    } else if (!sourceTab.isBinary) {
+      partner = tabs.find(
+        (t) =>
+          t.pane === oppositePane &&
+          t.isPreview &&
+          !t.previewFollow &&
+          Boolean(t.previewPaired) &&
+          t.previewTargetDocId === sourceTab.docId,
+      );
+    }
+
+    if (!partner || activeTabId[oppositePane] === partner.id) return;
+
+    syncingPair = true;
+    try {
+      activeTabId = { ...activeTabId, [oppositePane]: partner.id };
+      if (!partner.isPreview && !partner.isBinary) {
+        lastActiveTabIdByDocAndPane.set(`${oppositePane}:${partner.docId}`, partner.id);
+      }
+      // Sync visibility only: never steal activePane or keyboard focus from the operated pane.
+      syncPaneVisibility(oppositePane);
+    } finally {
+      syncingPair = false;
+    }
+  }
+
   function selectTab(pane: PaneId, tabId: string) {
+    const selectedTab = tabs.find((t) => t.id === tabId && t.pane === pane);
     activeTabId = { ...activeTabId, [pane]: tabId };
     activePane = pane;
+    if (selectedTab && !selectedTab.isPreview && !selectedTab.isBinary) {
+      lastActiveTabIdByDocAndPane.set(`${pane}:${selectedTab.docId}`, selectedTab.id);
+    }
     syncPaneVisibility(pane);
+    if (selectedTab) {
+      syncPairedOppositePane(pane, selectedTab);
+    }
     const cm = viewMap.get(tabId);
     if (cm) {
       cm.focus();
@@ -1210,19 +1454,26 @@
     imeBlockedClickSet.delete(tabId);
 
     previewLastContentMap.delete(tabId);
+    if (closingTab && !closingTab.isPreview && !closingTab.isBinary) {
+      const key = `${closingTab.pane}:${closingTab.docId}`;
+      if (lastActiveTabIdByDocAndPane.get(key) === tabId) {
+        lastActiveTabIdByDocAndPane.delete(key);
+      }
+    }
     const remainingInPane = tabs.filter((t) => t.pane === pane && t.id !== tabId);
     let nextTabs = tabs.filter((t) => t.id !== tabId);
 
-    // If a pinned preview tab's target document was just closed (and no other view holds it),
-    // keep its last rendered content and mark it as closed (do NOT switch back to follow!).
+    // If a pinned/paired preview tab's target document was just closed (and no other view holds it),
+    // keep its last rendered content, mark it as closed, and dissolve any pairing.
     if (closingTab && !closingTab.isPreview && !closingTab.isBinary) {
       const stillOpen = nextTabs.some(
         (t) => !t.isPreview && !t.isBinary && t.docId === closingTab.docId,
       );
       if (!stillOpen) {
+        welcomeDocIds.delete(closingTab.docId);
         nextTabs = nextTabs.map((t) => {
           if (t.isPreview && !t.previewFollow && t.previewTargetDocId === closingTab.docId) {
-            return { ...t, previewTargetClosed: true };
+            return { ...t, previewTargetClosed: true, previewPaired: false };
           }
           return t;
         });
@@ -1454,10 +1705,18 @@
     }
   }
 
+  function isWelcomeDocId(docId: string): boolean {
+    return (
+      welcomeDocIds.has(docId) ||
+      tabs.some((t) => t.isWelcome && !t.isPreview && !t.isBinary && t.docId === docId)
+    );
+  }
+
   async function flushRecoveryBuffers() {
     const bridge = window.dosfolio;
     if (!bridge || !connected) return;
     for (const doc of listDirtyDocuments()) {
+      if (isWelcomeDocId(doc.id)) continue;
       try {
         await bridge.writeRecovery({
           docId: doc.id,
@@ -1474,16 +1733,22 @@
   }
 
   function buildSessionSnapshot(): SessionData {
-    const leftTabs = tabs.filter((t) => t.pane === "left");
-    const rightTabs = tabs.filter((t) => t.pane === "right");
-    const activeLeftIdx = activeTabId.left
+    // Exclude Welcome pair BEFORE computing active tab indices per pane (D45 §3.2).
+    const persistableTabs = tabs.filter((t) => !t.isWelcome);
+    const leftTabs = persistableTabs.filter((t) => t.pane === "left");
+    const rightTabs = persistableTabs.filter((t) => t.pane === "right");
+    const rawLeftIdx = activeTabId.left
       ? leftTabs.findIndex((t) => t.id === activeTabId.left)
       : -1;
-    const activeRightIdx = activeTabId.right
+    const rawRightIdx = activeTabId.right
       ? rightTabs.findIndex((t) => t.id === activeTabId.right)
       : -1;
+    const activeLeftIdx =
+      rawLeftIdx >= 0 ? rawLeftIdx : leftTabs.length > 0 ? leftTabs.length - 1 : -1;
+    const activeRightIdx =
+      rawRightIdx >= 0 ? rawRightIdx : rightTabs.length > 0 ? rightTabs.length - 1 : -1;
 
-    const sessionTabs: SessionTabData[] = tabs.map((t) => {
+    const sessionTabs: SessionTabData[] = persistableTabs.map((t) => {
       const cm = viewMap.get(t.id);
       const sel = cm?.state.selection.main;
       return {
@@ -1498,6 +1763,7 @@
         isBinary: Boolean(t.isBinary),
         isPreview: Boolean(t.isPreview),
         previewFollow: t.isPreview ? Boolean(t.previewFollow) : true,
+        previewPaired: t.isPreview ? Boolean(t.previewPaired && !t.previewFollow) : false,
         previewTargetDocId: t.isPreview ? (t.previewTargetDocId ?? null) : null,
         previewTargetPath: t.isPreview ? (t.previewTargetPath ?? null) : null,
         previewTargetTitle: t.isPreview ? (t.previewTargetTitle ?? null) : null,
@@ -1541,8 +1807,7 @@
     sessionInitStarted = true;
     const bridge = window.dosfolio;
     if (!bridge) {
-      await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
-      await openOrFocusPreview();
+      await ensureWelcomePair();
       return;
     }
 
@@ -1552,82 +1817,86 @@
         bridge.listRecovery(),
       ]);
 
-      if (!session || !Array.isArray(session.tabs) || session.tabs.length === 0) {
-        if (session?.workspaceRoot) {
-          workspaceRoot = session.workspaceRoot;
-          void refreshWorkspace(session.workspaceRoot);
-        }
-        if (session && typeof session.leftRatio === "number") {
-          leftRatio = Math.min(0.8, Math.max(0.2, session.leftRatio));
-        }
-        await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
-        await openOrFocusPreview();
-        sessionReady = true;
-        return;
-      }
-
-      const recoveryByDocId = new Map<string, RecoveryEntry>();
-      const recoveryByPath = new Map<string, RecoveryEntry>();
-      for (const rec of recoveryEntries) {
-        recoveryByDocId.set(rec.docId, rec);
-        if (rec.path) recoveryByPath.set(rec.path, rec);
-      }
-
-      if (typeof session.leftRatio === "number") {
-        leftRatio = Math.min(0.8, Math.max(0.2, session.leftRatio));
-      }
-      if (session.workspaceRoot) {
+      if (session?.workspaceRoot) {
         workspaceRoot = session.workspaceRoot;
         void refreshWorkspace(session.workspaceRoot);
       }
+      if (session && typeof session.leftRatio === "number") {
+        leftRatio = Math.min(0.8, Math.max(0.2, session.leftRatio));
+      }
 
-      const restoredLeftIds: string[] = [];
-      const restoredRightIds: string[] = [];
-
-      for (const sTab of session.tabs) {
-        const pane: PaneId = sTab.pane === "right" ? "right" : "left";
-        const bucket = pane === "left" ? restoredLeftIds : restoredRightIds;
-
-        if (sTab.isPreview) {
-          const id = `tab-${nextTabSeq++}`;
-          const follow = sTab.previewFollow !== false;
-          const pTab: EditorTab = {
-            id,
-            docId: `preview-${id}`,
-            title: "Preview",
-            path: null,
-            language: "PREVIEW",
-            pane,
-            dirty: false,
-            locked: false,
-            externalState: "none",
-            keepExternalOverride: false,
-            isPreview: true,
-            previewFollow: follow,
-            previewTargetDocId: sTab.previewTargetDocId ?? null,
-            previewTargetPath: sTab.previewTargetPath ?? null,
-            previewTargetTitle: sTab.previewTargetTitle ?? null,
-            previewTargetClosed: false,
-          };
-          tabs = [...tabs, pTab];
-          bucket.push(id);
-          continue;
+      if (session && Array.isArray(session.tabs) && session.tabs.length > 0) {
+        const recoveryByDocId = new Map<string, RecoveryEntry>();
+        const recoveryByPath = new Map<string, RecoveryEntry>();
+        for (const rec of recoveryEntries) {
+          recoveryByDocId.set(rec.docId, rec);
+          if (rec.path) recoveryByPath.set(rec.path, rec);
         }
 
-        if (sTab.path) {
-          try {
-            const file = await bridge.readFile(sTab.path);
-            if (file.kind === "binary") {
-              await openBinaryTab(pane, file);
-              const created = tabs[tabs.length - 1];
-              if (created) bucket.push(created.id);
-              continue;
+        const restoredLeftIds: string[] = [];
+        const restoredRightIds: string[] = [];
+
+        for (const sTab of session.tabs) {
+          const pane: PaneId = sTab.pane === "right" ? "right" : "left";
+          const bucket = pane === "left" ? restoredLeftIds : restoredRightIds;
+
+          if (sTab.isPreview) {
+            const follow = sTab.previewFollow !== false;
+            const paired = !follow && Boolean(sTab.previewPaired);
+            const created = createPreviewTab({
+              pane,
+              mode: follow ? "follow" : paired ? "paired" : "pinned",
+              targetDocId: sTab.previewTargetDocId ?? null,
+              targetPath: sTab.previewTargetPath ?? null,
+              targetTitle: sTab.previewTargetTitle ?? null,
+              activate: false,
+              focusPane: false,
+            });
+            bucket.push(created.id);
+            continue;
+          }
+
+          if (sTab.path) {
+            try {
+              const file = await bridge.readFile(sTab.path);
+              if (file.kind === "binary") {
+                await openBinaryTab(pane, file);
+                const created = tabs[tabs.length - 1];
+                if (created) bucket.push(created.id);
+                continue;
+              }
+              const rec =
+                recoveryByDocId.get(file.resolvedPath) ??
+                recoveryByDocId.get(sTab.docId) ??
+                recoveryByPath.get(sTab.path);
+              const doc = restoreFileDocument(file, rec);
+              const created = await openDocumentTab(pane, doc, Boolean(sTab.locked), false);
+              if (created) {
+                bucket.push(created.id);
+                const cm = viewMap.get(created.id);
+                if (cm) {
+                  const maxPos = cm.state.doc.length;
+                  const from = Math.max(0, Math.min(maxPos, sTab.cursorFrom ?? 0));
+                  const to = Math.max(0, Math.min(maxPos, sTab.cursorTo ?? from));
+                  cm.dispatch({ selection: { anchor: from, head: to } });
+                  const top = sTab.scrollTop ?? 0;
+                  cm.scrollDOM.scrollTop = top;
+                  requestAnimationFrame(() => {
+                    cm.scrollDOM.scrollTop = top;
+                  });
+                }
+              }
+            } catch {
+              // Skip deleted/unreadable files without blocking startup (D21)
             }
-            const rec =
-              recoveryByDocId.get(file.resolvedPath) ??
-              recoveryByDocId.get(sTab.docId) ??
-              recoveryByPath.get(sTab.path);
-            const doc = restoreFileDocument(file, rec);
+          } else {
+            const rec = recoveryByDocId.get(sTab.docId);
+            const doc = restoreUntitledDocument(
+              sTab.docId || `untitled-${nextTabSeq}`,
+              sTab.title || "Untitled",
+              rec ? rec.content : "",
+              Boolean(rec),
+            );
             const created = await openDocumentTab(pane, doc, Boolean(sTab.locked), false);
             if (created) {
               bucket.push(created.id);
@@ -1644,74 +1913,26 @@
                 });
               }
             }
-          } catch {
-            // Skip deleted/unreadable files without blocking startup (D21)
           }
-        } else {
-          const rec = recoveryByDocId.get(sTab.docId);
-          const doc = restoreUntitledDocument(
-            sTab.docId || `untitled-${nextTabSeq}`,
-            sTab.title || "Untitled",
-            rec ? rec.content : "",
-            Boolean(rec),
-          );
-          const created = await openDocumentTab(pane, doc, Boolean(sTab.locked), false);
-          if (created) {
-            bucket.push(created.id);
-            const cm = viewMap.get(created.id);
-            if (cm) {
-              const maxPos = cm.state.doc.length;
-              const from = Math.max(0, Math.min(maxPos, sTab.cursorFrom ?? 0));
-              const to = Math.max(0, Math.min(maxPos, sTab.cursorTo ?? from));
-              cm.dispatch({ selection: { anchor: from, head: to } });
-              const top = sTab.scrollTop ?? 0;
-              cm.scrollDOM.scrollTop = top;
-              requestAnimationFrame(() => {
-                cm.scrollDOM.scrollTop = top;
-              });
-            }
-          }
+        }
+
+        if (restoredLeftIds.length > 0 || restoredRightIds.length > 0) {
+          // Mark pinned/paired preview tabs whose target doc wasn't restored as closed (D21 / D45)
+          tabs = tabs.map((t) => {
+            if (!t.isPreview || t.previewFollow || !t.previewTargetDocId) return t;
+            const exists = tabs.some(
+              (other) => !other.isPreview && !other.isBinary && other.docId === t.previewTargetDocId,
+            );
+            return exists ? t : { ...t, previewTargetClosed: true, previewPaired: false };
+          });
         }
       }
 
-      if (restoredLeftIds.length === 0 && restoredRightIds.length === 0) {
-        await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
-        await openOrFocusPreview();
-      } else {
-        // Mark pinned preview tabs whose target doc wasn't restored as closed (D21)
-        tabs = tabs.map((t) => {
-          if (!t.isPreview || t.previewFollow || !t.previewTargetDocId) return t;
-          const exists = tabs.some(
-            (other) => !other.isPreview && !other.isBinary && other.docId === t.previewTargetDocId,
-          );
-          return exists ? t : { ...t, previewTargetClosed: true };
-        });
-        const nextLeftActive =
-          session.activeLeftIndex !== null && restoredLeftIds[session.activeLeftIndex]
-            ? restoredLeftIds[session.activeLeftIndex]
-            : (restoredLeftIds[restoredLeftIds.length - 1] ?? null);
-        const nextRightActive =
-          session.activeRightIndex !== null && restoredRightIds[session.activeRightIndex]
-            ? restoredRightIds[session.activeRightIndex]
-            : (restoredRightIds[restoredRightIds.length - 1] ?? null);
-        activeTabId = { left: nextLeftActive, right: nextRightActive };
-        activePane = session.activePane === "right" && nextRightActive ? "right" : nextLeftActive ? "left" : "right";
-        syncAllPaneVisibility();
-        const focusId = activeTabId[activePane];
-        if (focusId) {
-          const cm = viewMap.get(focusId);
-          if (cm) {
-            requestAnimationFrame(() => {
-              cm.focus();
-              updateCursorFromView(cm);
-            });
-          }
-        }
-      }
+      // Always open a fresh Welcome pair on startup regardless of restored tabs (D45 §3.1).
+      await ensureWelcomePair();
       sessionReady = true;
     } catch {
-      await openNewTab("left", "Welcome.md", null, WELCOME_MARKDOWN);
-      await openOrFocusPreview();
+      await ensureWelcomePair();
       sessionReady = true;
     }
   }
@@ -1730,7 +1951,7 @@
     void activePane;
     void leftRatio;
     void workspaceRoot;
-    void tabs.map((t) => `${t.id}:${t.pane}:${t.locked}:${t.path ?? ""}:${t.isPreview ? 1 : 0}:${t.previewFollow ? 1 : 0}:${t.previewTargetDocId ?? ""}`).join("|");
+    void tabs.map((t) => `${t.id}:${t.pane}:${t.locked}:${t.path ?? ""}:${t.isPreview ? 1 : 0}:${t.previewFollow ? 1 : 0}:${t.previewPaired ? 1 : 0}:${t.previewTargetDocId ?? ""}`).join("|");
     scheduleSaveSession();
   });
 
@@ -1956,11 +2177,22 @@
                 {/if}
                 {#if tab.isPreview}
                   <button
-                    class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
+                    class={[
+                      "badge",
+                      tab.previewFollow
+                        ? "badge-follow"
+                        : tab.previewPaired
+                          ? "badge-paired"
+                          : "badge-pinned",
+                    ]}
                     onclick={() => togglePreviewFollow(tab.id)}
-                    title="Toggle Follow / Pinned"
+                    title={tab.previewFollow
+                      ? "Follow mode (click to pin)"
+                      : tab.previewPaired
+                        ? "Paired mode (click to switch to Follow)"
+                        : "Pinned mode (click to switch to Follow)"}
                   >
-                    {tab.previewFollow ? "Follow" : "Pinned"}
+                    {tab.previewFollow ? "Follow" : tab.previewPaired ? "Paired" : "Pinned"}
                   </button>
                   {#if tab.previewTargetClosed}
                     <span class="badge badge-deleted">Target closed</span>
@@ -2054,6 +2286,7 @@
                 targetTitle={leftPreviewState.targetTitle}
                 targetClosed={leftPreviewState.targetClosed}
                 follow={Boolean(leftActiveTab.previewFollow)}
+                paired={Boolean(leftActiveTab.previewPaired && !leftActiveTab.previewFollow)}
                 bytes={leftPreviewState.bytes}
                 {connected}
                 onToggleFollow={() => togglePreviewFollow(leftActiveTab.id)}
@@ -2066,6 +2299,7 @@
                 targetInstanceId={leftPreviewState.targetInstanceId}
                 targetClosed={leftPreviewState.targetClosed}
                 follow={Boolean(leftActiveTab.previewFollow)}
+                paired={Boolean(leftActiveTab.previewPaired && !leftActiveTab.previewFollow)}
                 bytes={leftPreviewState.bytes}
                 editorLine={leftPreviewState.editorLine}
                 {workspaceRoot}
@@ -2137,11 +2371,22 @@
                 {/if}
                 {#if tab.isPreview}
                   <button
-                    class={["badge", tab.previewFollow ? "badge-follow" : "badge-pinned"]}
+                    class={[
+                      "badge",
+                      tab.previewFollow
+                        ? "badge-follow"
+                        : tab.previewPaired
+                          ? "badge-paired"
+                          : "badge-pinned",
+                    ]}
                     onclick={() => togglePreviewFollow(tab.id)}
-                    title="Toggle Follow / Pinned"
+                    title={tab.previewFollow
+                      ? "Follow mode (click to pin)"
+                      : tab.previewPaired
+                        ? "Paired mode (click to switch to Follow)"
+                        : "Pinned mode (click to switch to Follow)"}
                   >
-                    {tab.previewFollow ? "Follow" : "Pinned"}
+                    {tab.previewFollow ? "Follow" : tab.previewPaired ? "Paired" : "Pinned"}
                   </button>
                   {#if tab.previewTargetClosed}
                     <span class="badge badge-deleted">Target closed</span>
@@ -2235,6 +2480,7 @@
                 targetTitle={rightPreviewState.targetTitle}
                 targetClosed={rightPreviewState.targetClosed}
                 follow={Boolean(rightActiveTab.previewFollow)}
+                paired={Boolean(rightActiveTab.previewPaired && !rightActiveTab.previewFollow)}
                 bytes={rightPreviewState.bytes}
                 {connected}
                 onToggleFollow={() => togglePreviewFollow(rightActiveTab.id)}
@@ -2247,6 +2493,7 @@
                 targetInstanceId={rightPreviewState.targetInstanceId}
                 targetClosed={rightPreviewState.targetClosed}
                 follow={Boolean(rightActiveTab.previewFollow)}
+                paired={Boolean(rightActiveTab.previewPaired && !rightActiveTab.previewFollow)}
                 bytes={rightPreviewState.bytes}
                 editorLine={rightPreviewState.editorLine}
                 {workspaceRoot}
@@ -2366,24 +2613,58 @@
     style="left: {contextMenu.x}px; top: {contextMenu.y}px;"
     role="menu"
   >
-    <button
-      role="menuitem"
-      onclick={() => {
-        toggleTabLock(ctxTab.id);
-        contextMenu = null;
-      }}
-    >
-      {ctxTab.locked ? "Unlock tab" : "Lock tab"}
-    </button>
-    <button
-      role="menuitem"
-      onclick={() => {
-        void openTabLockedInOtherPane(ctxTab.id);
-        contextMenu = null;
-      }}
-    >
-      Open locked in opposite pane
-    </button>
+    {#if !ctxTab.isPreview && !ctxTab.isBinary}
+      <button
+        role="menuitem"
+        onclick={() => {
+          toggleTabLock(ctxTab.id);
+          contextMenu = null;
+        }}
+      >
+        {ctxTab.locked ? "Unlock tab" : "Lock tab"}
+      </button>
+      <button
+        role="menuitem"
+        onclick={() => {
+          void openTabLockedInOtherPane(ctxTab.id);
+          contextMenu = null;
+        }}
+      >
+        Open locked in opposite pane
+      </button>
+      {#if isPreviewableFile(ctxTab.path, ctxTab.title)}
+        <button
+          role="menuitem"
+          onclick={() => {
+            void pairTab(ctxTab.id);
+            contextMenu = null;
+          }}
+        >
+          Pair with preview in opposite pane
+        </button>
+      {/if}
+    {:else if ctxTab.isPreview}
+      {#if ctxTab.previewPaired && !ctxTab.previewFollow}
+        <button
+          role="menuitem"
+          onclick={() => {
+            unpairPreviewTab(ctxTab.id);
+            contextMenu = null;
+          }}
+        >
+          Unpair preview (keep Pinned)
+        </button>
+      {/if}
+      <button
+        role="menuitem"
+        onclick={() => {
+          togglePreviewFollow(ctxTab.id);
+          contextMenu = null;
+        }}
+      >
+        {ctxTab.previewFollow ? "Pin preview" : "Switch to Follow"}
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -2669,6 +2950,15 @@
     background: var(--df-warning-soft) !important;
     color: var(--df-status-warning) !important;
     border: 1px solid var(--df-status-warning) !important;
+    cursor: pointer;
+    font-size: 10px !important;
+    padding: 0 5px !important;
+  }
+
+  .badge-paired {
+    background: var(--df-success-soft) !important;
+    color: var(--df-status-success) !important;
+    border: 1px solid var(--df-status-success) !important;
     cursor: pointer;
     font-size: 10px !important;
     padding: 0 5px !important;

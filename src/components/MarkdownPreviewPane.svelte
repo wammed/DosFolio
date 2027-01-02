@@ -19,6 +19,7 @@
     targetInstanceId?: string | null;
     targetClosed: boolean;
     follow: boolean;
+    paired?: boolean;
     bytes: number;
     editorLine: number;
     workspaceRoot: string | null;
@@ -35,6 +36,7 @@
     targetInstanceId = null,
     targetClosed,
     follow,
+    paired = false,
     bytes,
     editorLine,
     workspaceRoot,
@@ -483,11 +485,15 @@
   <div class="preview-toolbar">
     <div class="preview-meta">
       <button
-        class={["mode-badge", follow ? "follow" : "pinned"]}
+        class={["mode-badge", follow ? "follow" : paired ? "paired" : "pinned"]}
         onclick={onToggleFollow}
-        title="Toggle Follow / Pinned"
+        title={follow
+          ? "Follow mode (click to pin)"
+          : paired
+            ? "Paired mode (click to switch to Follow)"
+            : "Pinned mode (click to switch to Follow)"}
       >
-        {follow ? "Follow" : "Pinned"}
+        {follow ? "Follow" : paired ? "Paired" : "Pinned"}
       </button>
       {#if targetTitle}
         <span class="target-name" title={targetPath ?? targetTitle}>
@@ -667,6 +673,12 @@
     border-color: var(--df-status-warning);
     color: var(--df-status-warning);
     background: var(--df-warning-soft);
+  }
+
+  .mode-badge.paired {
+    border-color: var(--df-status-success);
+    color: var(--df-status-success);
+    background: var(--df-success-soft);
   }
 
   .target-name {

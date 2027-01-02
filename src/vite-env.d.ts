@@ -130,6 +130,7 @@ interface SessionTabData {
   isBinary: boolean;
   isPreview?: boolean;
   previewFollow?: boolean;
+  previewPaired?: boolean;
   previewTargetDocId?: string | null;
   previewTargetPath?: string | null;
   previewTargetTitle?: string | null;

@@ -8,7 +8,9 @@ export type CommandId =
   | "file.save"
   | "settings.openConfig"
   | "preview.toggle"
-  | "preview.toggleFollow";
+  | "preview.toggleFollow"
+  | "preview.pair"
+  | "preview.unpair";
 
 function normalizeKey(key: string): string {
   const k = key.toLowerCase();

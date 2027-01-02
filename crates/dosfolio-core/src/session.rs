@@ -46,6 +46,8 @@ pub struct SessionTab {
     #[serde(default = "default_true")]
     pub preview_follow: bool,
     #[serde(default)]
+    pub preview_paired: bool,
+    #[serde(default)]
     pub preview_target_doc_id: Option<String>,
     #[serde(default)]
     pub preview_target_path: Option<String>,
@@ -199,27 +201,73 @@ mod tests {
                 width: 1000,
                 height: 700,
             }),
-            tabs: vec![SessionTab {
-                doc_id: "/tmp/ws/a.md".to_string(),
-                title: "a.md".to_string(),
-                path: Some("/tmp/ws/a.md".to_string()),
-                pane: "left".to_string(),
-                locked: true,
-                cursor_from: 3,
-                cursor_to: 8,
-                scroll_top: 120.5,
-                is_binary: false,
-                is_preview: false,
-                preview_follow: true,
-                preview_target_doc_id: None,
-                preview_target_path: None,
-                preview_target_title: None,
-            }],
+            tabs: vec![
+                SessionTab {
+                    doc_id: "/tmp/ws/a.md".to_string(),
+                    title: "a.md".to_string(),
+                    path: Some("/tmp/ws/a.md".to_string()),
+                    pane: "left".to_string(),
+                    locked: true,
+                    cursor_from: 3,
+                    cursor_to: 8,
+                    scroll_top: 120.5,
+                    is_binary: false,
+                    is_preview: false,
+                    preview_follow: true,
+                    preview_paired: false,
+                    preview_target_doc_id: None,
+                    preview_target_path: None,
+                    preview_target_title: None,
+                },
+                SessionTab {
+                    doc_id: "preview-tab-2".to_string(),
+                    title: "Preview".to_string(),
+                    path: None,
+                    pane: "right".to_string(),
+                    locked: false,
+                    cursor_from: 0,
+                    cursor_to: 0,
+                    scroll_top: 0.0,
+                    is_binary: false,
+                    is_preview: true,
+                    preview_follow: false,
+                    preview_paired: true,
+                    preview_target_doc_id: Some("/tmp/ws/a.md".to_string()),
+                    preview_target_path: Some("/tmp/ws/a.md".to_string()),
+                    preview_target_title: Some("a.md".to_string()),
+                },
+            ],
         };
 
         save_session_to(&path, &sample).unwrap();
         let loaded = load_session_from(&path).unwrap().unwrap();
         assert_eq!(loaded, sample);
+        assert!(loaded.tabs[1].preview_paired);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn defaults_preview_paired_to_false_for_legacy_session() {
+        let path = unique_path("legacy_paired");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            r#"{
+                "version": 1,
+                "tabs": [{
+                    "docId": "preview-tab-1",
+                    "title": "Preview",
+                    "pane": "right",
+                    "isPreview": true,
+                    "previewFollow": false
+                }]
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = load_session_from(&path).unwrap().unwrap();
+        assert_eq!(loaded.tabs.len(), 1);
+        assert!(!loaded.tabs[0].preview_paired);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
